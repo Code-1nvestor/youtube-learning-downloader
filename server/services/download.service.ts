@@ -23,8 +23,8 @@ import {
   type ProcessResult,
   type StreamingProcessOptions,
 } from '../core/process.ts';
-import { translateDownloadError } from '../core/yt-dlp-errors.ts';
-import { getYtDlpNetworkArgs } from '../core/yt-dlp-network.ts';
+import { contextualizeYtDlpProxyError, sanitizeYtDlpDiagnostic, translateDownloadError } from '../core/yt-dlp-errors.ts';
+import { getYtDlpNetworkArgs, getYtDlpProcessEnv, type ProxyFailureReporter, type ProxyUrlProvider } from '../core/yt-dlp-network.ts';
 import { getYtDlpRuntimeArgs, type YoutubeRuntimeConfig } from '../core/yt-dlp-runtime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,6 +41,7 @@ import { parseDownloadProgress } from './download-progress.ts';
 const MIB = 1024 * 1024;
 const UNKNOWN_DOWNLOAD_RESERVE_BYTES = 256 * MIB;
 const DOWNLOAD_OVERHEAD_BYTES = 64 * MIB;
+const FORMAT_RECHECK_TIMEOUT_MS = 25_000;
 
 export interface DownloadCallbacks {
   /** 进度更新（每行进度输出触发一次） */
@@ -61,7 +62,8 @@ export interface DownloadServiceOptions {
   /** Cookie 参数提供者（可选，运行时动态读取） */
   getCookieArg?: () => CookieArg | undefined;
   /** 代理地址提供者（可选，运行时动态读取） */
-  getProxyUrl?: () => string | undefined;
+  getProxyUrl?: ProxyUrlProvider;
+  onProxyFailure?: ProxyFailureReporter;
   getGentleSettings?: () => GentleSettings;
   /** 测试或特殊环境可覆盖磁盘可用空间读取；null 表示无法判断。 */
   getAvailableDiskBytes?: (targetPath: string) => number | null;
@@ -83,7 +85,8 @@ export class DownloadService {
   private readonly denoBinary?: string;
   private readonly getYoutubeRuntimeConfig?: () => YoutubeRuntimeConfig;
   private readonly getCookieArg?: () => CookieArg | undefined;
-  private readonly getProxyUrl?: () => string | undefined;
+  private readonly getProxyUrl?: ProxyUrlProvider;
+  private readonly onProxyFailure?: ProxyFailureReporter;
   private readonly getGentleSettings?: () => GentleSettings;
   private readonly getAvailableDiskBytes: (targetPath: string) => number | null;
   private readonly tempRootPath: string;
@@ -96,6 +99,7 @@ export class DownloadService {
     this.getYoutubeRuntimeConfig = options.getYoutubeRuntimeConfig;
     this.getCookieArg = options.getCookieArg;
     this.getProxyUrl = options.getProxyUrl;
+    this.onProxyFailure = options.onProxyFailure;
     this.getGentleSettings = options.getGentleSettings;
     this.getAvailableDiskBytes = options.getAvailableDiskBytes ?? readAvailableDiskBytes;
     this.tempRootPath = path.resolve(options.tempRootPath);
@@ -143,7 +147,7 @@ export class DownloadService {
         speed: '',
         eta: '',
       });
-      await this.runDownloadAttempt(task, 'cookie', signal, callbacks);
+      await this.runDownloadAttempt(task, 'cookie', signal, callbacks, true);
     }
 
     this.cleanupTaskTempArtifacts(task);
@@ -154,36 +158,100 @@ export class DownloadService {
     authentication: DownloadAuthenticationMode,
     signal: AbortSignal,
     callbacks: DownloadCallbacks,
+    allowDefaultClientFallback = false,
   ): Promise<void> {
+    signal.throwIfAborted();
     if (authentication === 'cookie' && !this.getCookieArg?.()) {
       throw new AppError('COOKIE_ERROR', '该任务需要 Cookie，但当前 Cookie 配置已被清除，请重新授权后重试');
     }
-    const args = this.buildDownloadArgs(task, authentication);
+    const proxyUrl = await this.getProxyUrl?.();
+    signal.throwIfAborted();
+    const args = this.buildDownloadArgs(task, authentication, proxyUrl);
 
-    const result = await this.processRunner(this.binary, args, {
-      signal,
+    try {
+      await this.executeAttempt(task, args, signal, callbacks, proxyUrl);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!allowDefaultClientFallback || authentication !== 'cookie' || task.accessMode !== 'pot'
+        || !(error instanceof AppError) || error.code !== 'FORMAT_UNAVAILABLE'
+        || !isPinnedFormatSelector(task.formatId)) {
+        throw error;
+      }
+
+      // Only change the YouTube client. Keep the Cookie attempt's proxy and the
+      // exact selected track(s), including every audio alternative, unchanged.
+      const cookie = this.getCookieArg?.();
+      if (!cookie) throw new AppError('COOKIE_ERROR', 'Cookie 配置已被清除，请重新授权后重试');
+      const defaultArgs = this.buildDownloadArgs({ ...task, accessMode: 'direct' }, 'cookie', proxyUrl);
+      callbacks.onWarning?.('Cookie 登录后的 mweb 不提供原格式，正在用默认客户端校验原格式；代理和画质编号保持不变');
+      const checked = await this.executeAttempt(task,
+        ['--simulate', '--print', '%(id)s', ...defaultArgs], signal, callbacks, proxyUrl, true);
+      if (checked.stdout.trim() !== task.videoId) {
+        throw new AppError('FORMAT_UNAVAILABLE', '原格式校验未返回同一视频，已停止下载；请重新解析并选择格式');
+      }
+      signal.throwIfAborted();
+      const currentCookie = this.getCookieArg?.();
+      if (currentCookie?.flag !== cookie.flag || currentCookie.value !== cookie.value) {
+        throw new AppError('COOKIE_ERROR', '校验期间 Cookie 配置已变化，请重新解析后重试');
+      }
+      callbacks.onWarning?.('默认客户端已确认原格式可用，继续按原画质下载；仍使用同一代理');
+      await this.executeAttempt(task, defaultArgs, signal, callbacks, proxyUrl);
+    }
+  }
+
+  private async executeAttempt(
+    task: DownloadTask,
+    args: string[],
+    signal: AbortSignal,
+    callbacks: DownloadCallbacks,
+    proxyUrl: string | undefined,
+    simulate = false,
+  ): Promise<ProcessResult> {
+    signal.throwIfAborted();
+    // The streaming runner has no built-in timeout: abort the validation process
+    // explicitly, while letting ordinary downloads run until done or cancelled.
+    const timeout = new AbortController();
+    const timer = simulate ? setTimeout(() => timeout.abort(), FORMAT_RECHECK_TIMEOUT_MS) : undefined;
+    timer?.unref();
+    let result: ProcessResult;
+    try {
+      result = await this.processRunner(this.binary, args, {
+      signal: simulate ? AbortSignal.any([signal, timeout.signal]) : signal,
+      env: getYtDlpProcessEnv(proxyUrl),
       onStdoutLine: (line) => {
+        if (simulate) return;
         const progress = this.parseProgress(line);
         if (progress) callbacks.onProgress(progress);
       },
       onStderrLine: (line) => {
         const progress = this.parseProgress(line);
         if (progress) {
-          callbacks.onProgress(progress);
+          if (!simulate) callbacks.onProgress(progress);
           return;
         }
-        if (line.startsWith('ERROR:')) {
-          // 致命错误：交给调用方处理（通过非零退出码触发）
-          return;
-        }
-        callbacks.onWarning?.(line);
+        if (/^\s*ERROR:/i.test(line)) return; // Log the translated, safe error below.
+        const safeLine = sanitizeYtDlpDiagnostic(line);
+        if (safeLine) callbacks.onWarning?.(safeLine);
       },
-    });
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!timeout.signal.aborted) throw contextualizeYtDlpProxyError(error, proxyUrl, this.onProxyFailure);
+      throw new AppError('TIMEOUT', '重新校验原下载格式超时（25 秒），请稍后重试');
+    } finally {
+      clearTimeout(timer);
+    }
+    signal.throwIfAborted();
+    if (timeout.signal.aborted) {
+      throw new AppError('TIMEOUT', '重新校验原下载格式超时（25 秒），请稍后重试');
+    }
 
     if (result.exitCode !== 0) {
-      // 翻译 yt-dlp 错误（复用 yt-dlp.service.ts 的错误模式）
-      throw translateDownloadError(result.stderr, task.title);
+      const error = translateDownloadError(result.stderr, task.title);
+      callbacks.onWarning?.(`yt-dlp [${error.code}]: ${error.message}`);
+      throw contextualizeYtDlpProxyError(error, proxyUrl, this.onProxyFailure);
     }
+    return result;
   }
 
   /** 暂停/失败保留分片；取消或移除任务时只清理该任务的隔离目录。 */
@@ -257,6 +325,7 @@ export class DownloadService {
   buildDownloadArgs(
     task: DownloadTask,
     authentication: DownloadAuthenticationMode = task.authentication ?? 'auto',
+    proxyUrl?: string,
   ): string[] {
     if (
       (task.container === 'mp3' || task.container === 'm4a') &&
@@ -353,7 +422,7 @@ export class DownloadService {
     }
     args.push(...getYtDlpRuntimeArgs(youtubeRuntime, accessMode));
     args.push(...getYtDlpNetworkArgs(
-      this.getProxyUrl,
+      proxyUrl,
       authentication === 'anonymous' ? undefined : this.getCookieArg,
     ));
 
@@ -383,6 +452,12 @@ export class DownloadService {
 
 function shouldRetryDownloadWithCookie(error: unknown): boolean {
   return error instanceof AppError && error.code === 'RATE_LIMITED';
+}
+
+/** Only fixed track IDs can guarantee that a different client will not lower quality. */
+function isPinnedFormatSelector(selector: string): boolean {
+  return /^\d+(?:\+\d+)?$/.test(selector)
+    || /^(\d+)\+bestaudio(?:\[ext=(?:webm|m4a)\])?(?:\/\1\+bestaudio)?$/.test(selector);
 }
 
 export function calculateRequiredDiskBytes(estimatedBytes: number, downloadedBytes = 0): number {

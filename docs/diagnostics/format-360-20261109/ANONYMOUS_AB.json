@@ -1,0 +1,42 @@
+[
+  {
+    "engine": "active-2026.10.10.233141",
+    "exitCode": 1,
+    "seconds": 5.5,
+    "markers": {
+      "botVerification": true,
+      "challengeFailed": false,
+      "challengeSolved": false,
+      "ejsInvoked": false,
+      "gvsTokenFetched": false,
+      "tokenUnavailable": true,
+      "sabrSkipped": false,
+      "network": false
+    },
+    "formats": [],
+    "highest": null,
+    "errorKinds": [
+      "sign in to confirm"
+    ]
+  },
+  {
+    "engine": "nightly-2026.11.04.232659",
+    "exitCode": 1,
+    "seconds": 6.2,
+    "markers": {
+      "botVerification": true,
+      "challengeFailed": false,
+      "challengeSolved": false,
+      "ejsInvoked": false,
+      "gvsTokenFetched": false,
+      "tokenUnavailable": true,
+      "sabrSkipped": false,
+      "network": false
+    },
+    "formats": [],
+    "highest": null,
+    "errorKinds": [
+      "sign in to confirm"
+    ]
+  }
+]

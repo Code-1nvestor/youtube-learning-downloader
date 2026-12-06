@@ -1,0 +1,133 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import net from 'node:net';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { writeSensitiveTextFileSync } from '../../server/core/sensitive-file.ts';
+
+const execFileAsync = promisify(execFile);
+const packageRoot = path.resolve('release/win-unpacked');
+const resources = path.join(packageRoot, 'resources');
+const executable = path.join(packageRoot, '学习资料下载器.exe');
+const target = '<MEDIA_URL>';
+const resultPath = new URL('./PARSE_RESULTS.json', import.meta.url);
+const hash = input => crypto.createHash('sha256').update(input).digest('hex');
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+let backend, tempRoot, originalCookie, originalHash;
+const result = { profile: '0.25.2-packaged-production-backend', mediaDownloaded: false };
+
+async function stopOwnedProcess(child) {
+  if (!child?.pid || child.exitCode !== null) return;
+  await execFileAsync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+    windowsHide: true, timeout: 10_000,
+  }).catch(() => {});
+}
+
+try {
+  if (!fs.existsSync(executable)) throw new Error('Packaged executable is missing.');
+  const proxyCheck = net.connect({ host: '127.0.0.1', port: 10808 });
+  await new Promise((resolve, reject) => {
+    proxyCheck.once('connect', () => { proxyCheck.destroy(); resolve(); });
+    proxyCheck.once('error', () => reject(new Error('The previously verified local proxy port is unavailable.')));
+    proxyCheck.setTimeout(3000, () => {
+      proxyCheck.destroy(); reject(new Error('Local proxy connection timed out.'));
+    });
+  });
+  const cookieDirectory = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop', '.cookies');
+  const metadata = JSON.parse(fs.readFileSync(path.join(cookieDirectory, 'config.json'), 'utf8'));
+  const cookieName = { managed: 'youtube-auth.txt', snapshot: 'chrome-snapshot.txt', file: 'cookies.txt' }[metadata.source];
+  if (!cookieName) throw new Error('No saved Cookie file source is available for the authorized test.');
+  originalCookie = path.join(cookieDirectory, cookieName);
+  originalHash = hash(fs.readFileSync(originalCookie));
+  tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-release-0252-'));
+  const tempCookieDirectory = path.join(tempRoot, '.cookies');
+  fs.mkdirSync(tempCookieDirectory, { mode: 0o700 });
+  const protection = writeSensitiveTextFileSync(
+    path.join(tempCookieDirectory, cookieName), fs.readFileSync(originalCookie, 'utf8'),
+  );
+  if (!protection.protected) throw new Error('The temporary Cookie copy could not be protected.');
+  fs.writeFileSync(path.join(tempCookieDirectory, 'config.json'), JSON.stringify(metadata));
+  result.privateCookieCopyProtected = true;
+  const portServer = net.createServer();
+  await new Promise((resolve, reject) => {
+    portServer.once('error', reject); portServer.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = portServer.address();
+  await new Promise(resolve => portServer.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}`;
+  backend = spawn(executable, ['--experimental-sqlite', path.join(resources, 'server', 'index.cjs')], {
+    cwd: packageRoot, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'production',
+      APP_DATA_PATH: tempRoot, APP_RESOURCE_PATH: resources, APP_VERSION: '0.25.2',
+      YT_DLP_BINARY: path.join(resources, 'bin', 'yt-dlp.exe'),
+      DENO_BINARY: path.join(resources, 'bin', 'deno.exe'),
+      FFMPEG_BINARY: path.join(resources, 'bin', 'ffmpeg.exe'),
+      WEB_DIST_PATH: path.join(resources, 'client'), PROXY_URL: 'http://127.0.0.1:10808',
+      PORT: String(port), DESKTOP_API_TOKEN: crypto.randomUUID(),
+      DB_PATH: path.join(tempRoot, 'data', 'app.db'), DOWNLOAD_PATH: path.join(tempRoot, 'downloads'),
+    },
+  });
+  let spawnError;
+  backend.once('error', error => { spawnError = error; });
+  console.log('PACKAGED_BACKEND_STARTED_WITH_ISOLATED_DATA');
+  const deadline = Date.now() + 120_000;
+  let health;
+  while (Date.now() < deadline) {
+    if (spawnError) throw new Error('The packaged backend could not be launched.');
+    if (backend.exitCode !== null) throw new Error('The packaged backend exited before becoming ready.');
+    try {
+      const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1500) });
+      if (response.ok) { health = await response.json(); break; }
+    } catch { /* Wait for the production cold start. */ }
+    await pause(500);
+  }
+  const provider = health?.data?.runtime?.poTokenProvider;
+  if (!provider?.available) throw new Error('The packaged Provider did not become available.');
+  result.providerAvailable = true;
+  result.providerVersion = provider.version;
+  const snapshot = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${backend.pid}' | Select-Object -ExpandProperty CommandLine | ConvertTo-Json -Compress`,
+  ], { windowsHide: true, timeout: 15_000 });
+  const commands = JSON.parse(snapshot.stdout || '[]');
+  result.providerLaunchedWithTLS12 = [commands].flat().some(command =>
+    typeof command === 'string' && command.includes('--tls-max-v1.2') && command.includes('main.js'));
+  if (!result.providerLaunchedWithTLS12) throw new Error('The production Provider child is missing the TLS 1.2 argument.');
+  console.log('PRODUCTION_PROVIDER_TLS12_ARGUMENT_CONFIRMED');
+  const started = Date.now();
+  const response = await fetch(`${baseUrl}/api/resolve?url=${encodeURIComponent(target)}`, {
+    signal: AbortSignal.timeout(150_000),
+  });
+  const payload = await response.json();
+  result.elapsedMs = Date.now() - started;
+  result.httpStatus = response.status;
+  if (!response.ok || !payload.success) throw new Error(`Resolve failed: ${payload.error?.code ?? response.status}`);
+  const video = payload.data?.videos?.[0];
+  if (video?.id !== '<MEDIA>' || !video.formats?.length) throw new Error('The expected video and formats were not returned.');
+  result.video = { id: video.id, title: video.title, duration: video.duration,
+    authentication: video.authentication, accessMode: video.accessMode, formatCount: video.formats.length,
+    resolutions: [...new Set(video.formats.filter(format => format.hasVideo && format.resolution)
+      .map(format => format.resolution))],
+  };
+  result.success = true;
+  console.log(JSON.stringify(result));
+} catch (error) {
+  result.success = false;
+  result.error = String(error.message).replace(/C:(?:\\+|\/+)Users(?:\\+|\/+)\S+/gi, '<USER_PATH>');
+  console.log(JSON.stringify({ success: false, error: result.error }));
+} finally {
+  await stopOwnedProcess(backend);
+  if (tempRoot) {
+    const relative = path.relative(os.tmpdir(), path.resolve(tempRoot));
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative) ||
+        !path.basename(tempRoot).startsWith('yld-release-0252-')) throw new Error('Unsafe temporary cleanup target.');
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    result.privateCookieCopyRemoved = !fs.existsSync(tempRoot);
+  }
+  if (originalCookie && originalHash) result.originalCookieUnchanged = hash(fs.readFileSync(originalCookie)) === originalHash;
+  fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
+  console.log(JSON.stringify({ privateCookieCopyRemoved: result.privateCookieCopyRemoved,
+    originalCookieUnchanged: result.originalCookieUnchanged }));
+}
+process.exitCode = result.success && result.privateCookieCopyRemoved && result.originalCookieUnchanged ? 0 : 1;

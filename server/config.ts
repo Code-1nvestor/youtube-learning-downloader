@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { resolveToolBinary } from './core/bundled-tools.ts';
+import type { ProxyMode } from './types/settings.ts';
 
 export interface AppConfig {
   /** HTTP 服务端口 */
@@ -31,7 +32,9 @@ export interface AppConfig {
   maxRetries: number;
   /** 默认文件命名模板 */
   namingTemplate: string;
-  /** yt-dlp 网络代理；空字符串表示直连 */
+  /** 网络代理模式；新配置默认自动探测代理档位。 */
+  proxyMode: ProxyMode;
+  /** 保存的手动网络代理地址 */
   proxyUrl: string;
   /** SQLite 数据库文件路径 */
   dbPath: string;
@@ -55,6 +58,7 @@ const DEFAULTS: AppConfig = {
   maxConcurrent: 2,
   maxRetries: 2,
   namingTemplate: '{course}/{date}_{num}_{title}.{ext}',
+  proxyMode: 'auto',
   proxyUrl: '',
   dbPath: '',
   isDev: process.env.NODE_ENV !== 'production',
@@ -117,6 +121,7 @@ export function loadConfig(): AppConfig {
       5,
     ),
     namingTemplate: process.env.NAMING_TEMPLATE ?? DEFAULTS.namingTemplate,
+    proxyMode: DEFAULTS.proxyMode,
     proxyUrl: process.env.PROXY_URL ?? DEFAULTS.proxyUrl,
     dbPath: process.env.DB_PATH ?? defaultDbPath,
     isDev: DEFAULTS.isDev,

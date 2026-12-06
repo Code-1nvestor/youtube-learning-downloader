@@ -1,0 +1,35 @@
+const { app, BrowserWindow, Menu } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { buildTextContextMenu, installTextContextMenu } = require('../../desktop/context-menu.cjs');
+app.setPath('userData', path.join(__dirname, 'isolated-profile'));
+const deadline = setTimeout(() => app.exit(2), 20000);
+app.whenReady().then(async () => {
+  const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  installTextContextMenu(window, Menu);
+  await window.loadURL('data:text/html,<textarea id="text"></textarea>');
+  const contents = window.webContents;
+  await contents.executeJavaScript("document.querySelector('textarea').focus(); document.execCommand('insertText', false, 'menu test');");
+  const menu = Menu.buildFromTemplate(buildTextContextMenu({ isEditable: true, editFlags: {
+    canUndo: true, canRedo: true, canCut: true, canCopy: true, canPaste: true, canDelete: true, canSelectAll: true,
+  } }));
+  const invoke = async role => {
+    const item = menu.items.find(item => item.role === role);
+    assert.ok(item?.enabled);
+    item.click({}, window, contents);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  };
+  await invoke('selectall');
+  assert.equal(await contents.executeJavaScript("document.querySelector('textarea').selectionEnd"), 9);
+  await invoke('delete');
+  assert.equal(await contents.executeJavaScript("document.querySelector('textarea').value"), '');
+  await invoke('undo');
+  assert.equal(await contents.executeJavaScript("document.querySelector('textarea').value"), 'menu test');
+  const result = { electron: process.versions.electron, nativeSelectAllDeleteUndo: 'passed', clipboardAccessed: false, productionDataAccessed: false };
+  fs.writeFileSync(path.join(__dirname, 'NATIVE_SMOKE.json'), JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result));
+  window.destroy();
+  clearTimeout(deadline);
+  app.exit(0);
+}).catch(error => { console.error(error.message); clearTimeout(deadline); app.exit(1); });

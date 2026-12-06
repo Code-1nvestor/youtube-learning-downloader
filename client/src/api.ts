@@ -30,6 +30,8 @@ type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
 // ==========================================
 
 export interface VideoInfo {
+  anonymousLoginRequired?: boolean;
+  qualityProbeFailure?: 'proxy' | 'other';
   id: string;
   title: string;
   authentication?: 'anonymous' | 'cookie';
@@ -197,7 +199,10 @@ export interface AppSettingsStatus {
   maxConcurrent: number;
   maxRetries: number;
   namingTemplate: string;
+  proxyMode: NetworkProxyMode;
   proxyUrl: string;
+  proxyProfiles: ProxyProfile[];
+  selectedProxyProfileId: string;
   gentleMode: boolean;
   gentleRateLimitMbps: number;
   gentleCooldownSeconds: number;
@@ -206,8 +211,38 @@ export interface AppSettingsStatus {
 }
 
 export type UpdateAppSettingsInput = Partial<
-  Pick<AppSettingsStatus, 'downloadPath' | 'maxConcurrent' | 'maxRetries' | 'namingTemplate' | 'proxyUrl' | 'gentleMode' | 'gentleRateLimitMbps' | 'gentleCooldownSeconds' | 'gentleBatchLimit'>
+  Pick<AppSettingsStatus, 'downloadPath' | 'maxConcurrent' | 'maxRetries' | 'namingTemplate' | 'proxyMode' | 'proxyUrl' | 'proxyProfiles' | 'selectedProxyProfileId' | 'gentleMode' | 'gentleRateLimitMbps' | 'gentleCooldownSeconds' | 'gentleBatchLimit'>
 >;
+
+export type NetworkProxyMode = 'auto' | 'manual' | 'direct';
+
+export interface ProxyProfile {
+  id: string;
+  name: string;
+  url: string;
+}
+
+export interface NetworkProxyStatus {
+  mode: NetworkProxyMode;
+  source: NetworkProxyMode;
+  url: string;
+  available: boolean;
+  message?: string;
+  profileId?: string;
+  profileName?: string;
+  testedAt?: string;
+  elapsedMs?: number;
+  cached?: boolean;
+  checks?: {
+    profileId: string;
+    profileName: string;
+    url: string;
+    tcp: 'passed' | 'failed' | 'skipped';
+    exit: 'passed' | 'failed' | 'skipped';
+    reason?: string;
+    elapsedMs: number;
+  }[];
+}
 
 export interface ConnectivityStatus {
   ok: boolean;
@@ -219,6 +254,10 @@ export interface ConnectivityStatus {
   proxyConfigured: boolean;
   cookieConfigured: boolean;
   videoTitle?: string;
+  proxyMode?: NetworkProxyMode;
+  effectiveProxyUrl?: string;
+  proxySource?: NetworkProxyMode;
+  proxyMessage?: string;
 }
 
 export interface CreateDownloadTaskInput {
@@ -361,6 +400,7 @@ export const api = {
   updateYtDlp: () => request<YtDlpUpdateStatus>('/runtime/yt-dlp/update', { method: 'POST' }),
   testConnectivity: () => request<ConnectivityStatus>('/runtime/connectivity', { method: 'POST' }),
   getSettings: () => request<AppSettingsStatus>('/settings'),
+  getProxyStatus: (refresh = false) => request<NetworkProxyStatus>(`/settings/proxy-status${refresh ? '?refresh=1' : ''}`),
   updateSettings: (settings: UpdateAppSettingsInput) =>
     request<AppSettingsStatus>('/settings', {
       method: 'PUT',

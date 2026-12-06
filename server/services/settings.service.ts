@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { normalizeProxySettings, updateProxySettings, type ProxySettings, type ProxySettingsInput } from '../core/proxy-settings.ts';
 import type { DbContext } from '../db/database.ts';
 import { AppError } from '../types/errors.ts';
 import type {
@@ -15,7 +16,10 @@ export const SETTING_KEYS = [
   'maxConcurrent',
   'maxRetries',
   'namingTemplate',
+  'proxyMode',
   'proxyUrl',
+  'proxyProfiles',
+  'selectedProxyProfileId',
   'gentleMode',
   'gentleRateLimitMbps',
   'gentleCooldownSeconds',
@@ -39,11 +43,16 @@ export class SettingsService {
   private readonly db: DbContext | null;
 
   constructor(
-    defaults: Omit<AppSettings, keyof GentleSettings> & Partial<GentleSettings>,
+    defaults: Omit<AppSettings, keyof GentleSettings | keyof ProxySettings>
+      & Partial<GentleSettings> & ProxySettingsInput,
     db: DbContext | null = null,
   ) {
     this.db = db;
-    const validatedDefaults = this.validate({ ...DEFAULT_GENTLE_SETTINGS, ...defaults });
+    const validatedDefaults = this.validate({
+      ...DEFAULT_GENTLE_SETTINGS,
+      ...defaults,
+      ...normalizeProxySettings(defaults),
+    });
     const persisted = this.loadPersisted(validatedDefaults);
     try {
       this.ensureDownloadPath(persisted.downloadPath);
@@ -58,15 +67,19 @@ export class SettingsService {
   }
 
   getStatus(): AppSettingsStatus {
-    return { ...this.settings, persistent: this.db !== null };
+    return { ...this.getSettings(), persistent: this.db !== null };
   }
 
   getSettings(): AppSettings {
-    return { ...this.settings };
+    return { ...this.settings, proxyProfiles: this.settings.proxyProfiles.map(profile => ({ ...profile })) };
   }
 
   update(input: UpdateAppSettingsInput): AppSettingsStatus {
-    const next = this.validate({ ...this.settings, ...input });
+    const next = this.validate({
+      ...this.settings,
+      ...input,
+      ...updateProxySettings(this.settings, input),
+    });
     this.ensureDownloadPath(next.downloadPath);
 
     if (this.db) {
@@ -97,16 +110,18 @@ export class SettingsService {
     if (!this.db) return defaults;
 
     let current = defaults;
+    const persisted: Record<string, unknown> = {};
+    const foundKeys = new Set<string>();
     try {
       const rows = this.db.stmts.getSettings.all() as Array<{ key: string; value: string }>;
       for (const row of rows) {
         if (!SETTING_KEYS.includes(row.key as (typeof SETTING_KEYS)[number])) continue;
+        foundKeys.add(row.key);
         try {
-          const value = JSON.parse(row.value) as unknown;
-          current = this.validate({ ...current, [row.key]: value });
+          persisted[row.key] = JSON.parse(row.value) as unknown;
         } catch (error) {
           console.warn(
-            `[settings] 忽略无效的持久化设置 ${row.key}: ${formatError(error)}`,
+            `[settings] 忽略无效的持久化设置 ${row.key}: JSON 内容无法读取`,
           );
         }
       }
@@ -116,7 +131,54 @@ export class SettingsService {
       );
       return defaults;
     }
-    return current;
+    for (const [key, value] of Object.entries(persisted)) {
+      if (['proxyMode', 'proxyProfiles', 'selectedProxyProfileId', 'proxyUrl'].includes(key)) continue;
+      try {
+        current = this.validate({ ...current, [key]: value });
+      } catch (error) {
+        console.warn(`[settings] 忽略无效的持久化设置 ${key}: ${formatError(error)}`);
+      }
+    }
+    if (foundKeys.size === 0) return current;
+    try {
+      if (['proxyMode', 'proxyProfiles', 'selectedProxyProfileId', 'proxyUrl']
+        .some(key => foundKeys.has(key) && !Object.hasOwn(persisted, key))) {
+        throw new AppError('INVALID_PARAM', '已保存的代理配置存在无法读取的字段');
+      }
+      const hasProfiles = foundKeys.has('proxyProfiles');
+      if (hasProfiles && persisted.proxyProfiles === undefined) {
+        throw new AppError('INVALID_PARAM', '已保存的代理档位无法读取');
+      }
+      const proxy = normalizeProxySettings(hasProfiles ? {
+        proxyProfiles: persisted.proxyProfiles,
+        selectedProxyProfileId: persisted.selectedProxyProfileId,
+        proxyMode: persisted.proxyMode,
+        proxyUrl: persisted.proxyUrl,
+      } : {
+        proxyMode: persisted.proxyMode === undefined ? 'direct' : persisted.proxyMode,
+        proxyUrl: persisted.proxyUrl === undefined ? '' : persisted.proxyUrl,
+      });
+      if (!hasProfiles || persisted.proxyMode === 'system') this.persistProxyMigration(proxy);
+      return { ...current, ...proxy };
+    } catch (error) {
+      console.warn(`[settings] 已保存的代理配置无效，暂用默认配置，原记录保留: ${formatError(error)}`);
+      return current;
+    }
+  }
+
+  private persistProxyMigration(proxy: ProxySettings): void {
+    if (!this.db) return;
+    try {
+      this.db.db.exec('BEGIN IMMEDIATE');
+      const updatedAt = new Date().toISOString();
+      for (const [key, value] of Object.entries(proxy)) {
+        this.db.stmts.upsertSetting.run(key, JSON.stringify(value), updatedAt);
+      }
+      this.db.db.exec('COMMIT');
+    } catch (error) {
+      try { this.db.db.exec('ROLLBACK'); } catch { /* BEGIN 失败时没有事务。 */ }
+      console.warn(`[settings] 代理档位迁移暂未保存，原记录保留，下次启动重试: ${formatError(error)}`);
+    }
   }
 
   private validate(settings: AppSettings): AppSettings {
@@ -124,7 +186,7 @@ export class SettingsService {
     const maxConcurrent = this.validateMaxConcurrent(settings.maxConcurrent);
     const maxRetries = this.validateMaxRetries(settings.maxRetries);
     const namingTemplate = this.validateNamingTemplate(settings.namingTemplate);
-    const proxyUrl = this.validateProxyUrl(settings.proxyUrl);
+    const proxy = normalizeProxySettings(settings);
     const gentleMode = this.validateGentleMode(settings.gentleMode);
     const gentleRateLimitMbps = this.validateGentleRateLimitMbps(settings.gentleRateLimitMbps);
     const gentleCooldownSeconds = this.validateGentleCooldownSeconds(settings.gentleCooldownSeconds);
@@ -134,7 +196,7 @@ export class SettingsService {
       maxConcurrent,
       maxRetries,
       namingTemplate,
-      proxyUrl,
+      ...proxy,
       gentleMode,
       gentleRateLimitMbps,
       gentleCooldownSeconds,
@@ -214,37 +276,6 @@ export class SettingsService {
       throw new AppError('INVALID_PARAM', '命名规则必须包含 {title} 和 {ext}');
     }
     return template;
-  }
-
-  private validateProxyUrl(value: unknown): string {
-    if (typeof value !== 'string') {
-      throw new AppError('INVALID_PARAM', '代理地址必须是文本');
-    }
-    const proxyUrl = value.trim();
-    if (proxyUrl.length === 0) return '';
-    if (proxyUrl.length > 2048) {
-      throw new AppError('INVALID_PARAM', '代理地址不能超过 2048 个字符');
-    }
-
-    let parsed: URL;
-    try {
-      parsed = new URL(proxyUrl);
-    } catch {
-      throw new AppError('INVALID_PARAM', '代理地址格式不正确');
-    }
-    if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol)) {
-      throw new AppError('INVALID_PARAM', '代理协议仅支持 http、https、socks5 或 socks5h');
-    }
-    if (!parsed.hostname) {
-      throw new AppError('INVALID_PARAM', '代理地址必须包含主机名');
-    }
-    if (parsed.username || parsed.password) {
-      throw new AppError('INVALID_PARAM', '为避免明文泄露，代理地址不能包含账号或密码');
-    }
-    if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-      throw new AppError('INVALID_PARAM', '代理地址不能包含路径、查询参数或锚点');
-    }
-    return proxyUrl;
   }
 
   private ensureDownloadPath(downloadPath: string): void {

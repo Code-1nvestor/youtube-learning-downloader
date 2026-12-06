@@ -1,0 +1,7 @@
+{
+  "version": "0.25.5.0",
+  "health": "ok",
+  "ytDlp": true,
+  "ffmpeg": true,
+  "provider": true
+}

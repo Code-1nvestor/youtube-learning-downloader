@@ -65,6 +65,7 @@ test('exports settings and tasks without Cookie material', () => {
     assert.equal(backup.appVersion, '0.22.0-test');
     assert.equal(backup.cookieIncluded, false);
     assert.equal(backup.data.settings.maxConcurrent, 3);
+    assert.equal(backup.data.settings.proxyMode, 'direct');
     assert.equal(backup.data.settings.gentleMode, true);
     assert.equal(backup.data.settings.gentleRateLimitMbps, 2);
     assert.equal(backup.data.settings.gentleCooldownSeconds, 30);
@@ -100,6 +101,66 @@ test('accepts legacy backups without gentle settings and fills safe defaults', (
   assert.equal(validated.data.settings.gentleRateLimitMbps, 2);
   assert.equal(validated.data.settings.gentleCooldownSeconds, 30);
   assert.equal(validated.data.settings.gentleBatchLimit, 20);
+  assert.equal(validated.data.settings.proxyMode, 'direct');
+});
+
+test('migrates a legacy backup address into an automatic default profile', () => {
+  const backup = {
+    format: 'youtube-learning-downloader-backup',
+    version: 1,
+    appVersion: '0.25.2-test',
+    exportedAt: '2026-10-06T00:00:00.000Z',
+    cookieIncluded: false,
+    data: {
+      settings: {
+        downloadPath: path.resolve('legacy-downloads'),
+        maxConcurrent: 2,
+        maxRetries: 2,
+        namingTemplate: '{title}.{ext}',
+        proxyUrl: 'http://127.0.0.1:10808',
+      },
+      tasks: [],
+    },
+  };
+  const validated = validateBackupDocument(backup);
+  assert.equal(validated.data.settings.proxyMode, 'auto');
+  assert.equal(validated.data.settings.proxyUrl, 'http://127.0.0.1:10808');
+  assert.equal(validated.data.settings.proxyProfiles[0]?.name, '默认');
+  assert.equal(validated.data.settings.proxyProfiles.filter(profile => profile.url === 'http://127.0.0.1:10808').length, 1);
+});
+
+test('validates explicit proxy modes while preserving their saved manual address', () => {
+  const backup = {
+    format: 'youtube-learning-downloader-backup',
+    version: 1,
+    appVersion: '0.25.2-test',
+    exportedAt: '2026-10-06T00:00:00.000Z',
+    cookieIncluded: false,
+    data: {
+      settings: {
+        downloadPath: path.resolve('backup-downloads'),
+        maxConcurrent: 2,
+        maxRetries: 2,
+        namingTemplate: '{title}.{ext}',
+        proxyMode: 'auto',
+        proxyUrl: 'http://127.0.0.1:10808',
+        proxyProfiles: [{ id: 'work', name: '工作代理', url: 'http://127.0.0.1:10808' }],
+        selectedProxyProfileId: 'work',
+      },
+      tasks: [],
+    },
+  };
+  for (const mode of ['auto', 'manual', 'direct']) {
+    backup.data.settings.proxyMode = mode;
+    const settings = validateBackupDocument(backup).data.settings;
+    assert.equal(settings.proxyMode, mode);
+    assert.equal(settings.proxyUrl, 'http://127.0.0.1:10808');
+  }
+  backup.data.settings.proxyMode = 'unknown';
+  assert.throws(() => validateBackupDocument(backup), /代理模式仅支持/);
+  backup.data.settings.proxyMode = 'manual';
+  backup.data.settings.selectedProxyProfileId = 'missing';
+  assert.throws(() => validateBackupDocument(backup), /选中的代理档位不存在/);
 });
 
 test('restores atomically and converts runnable backup tasks to paused', () => {
@@ -124,6 +185,9 @@ test('restores atomically and converts runnable backup tasks to paused', () => {
     });
     const backup = service.createBackup();
     backup.data.settings.maxRetries = 4;
+    backup.data.settings.proxyMode = 'auto';
+    backup.data.settings.selectedProxyProfileId = 'v2rayn';
+    backup.data.settings.proxyUrl = 'http://127.0.0.1:10808';
     backup.data.settings.gentleMode = false;
     backup.data.settings.gentleRateLimitMbps = 4;
     backup.data.settings.gentleCooldownSeconds = 60;
@@ -159,10 +223,49 @@ test('restores atomically and converts runnable backup tasks to paused', () => {
     assert.equal(savedGentle.get('gentleRateLimitMbps'), 4);
     assert.equal(savedGentle.get('gentleCooldownSeconds'), 60);
     assert.equal(savedGentle.get('gentleBatchLimit'), 10);
+    const reloaded = new SettingsService({
+      downloadPath,
+      maxConcurrent: 1,
+      maxRetries: 1,
+      namingTemplate: '{title}.{ext}',
+      proxyUrl: '',
+    }, db).getSettings();
+    assert.equal(reloaded.proxyMode, 'auto');
+    assert.equal(reloaded.proxyUrl, 'http://127.0.0.1:10808');
   } finally {
     db.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('normalizes legacy system mode in backups without importing runtime proxy state', () => {
+  const legacy = {
+    format: 'youtube-learning-downloader-backup', version: 1, appVersion: 'unreleased-test',
+    exportedAt: '2026-10-17T00:00:00.000Z', cookieIncluded: false,
+    data: { settings: { downloadPath: path.resolve('backup-downloads'), maxConcurrent: 2,
+      maxRetries: 2, namingTemplate: '{title}.{ext}', proxyMode: 'system', proxyUrl: '' }, tasks: [] },
+  };
+  const settings = validateBackupDocument(legacy).data.settings;
+  assert.equal(settings.proxyMode, 'auto');
+  assert.equal(settings.proxyProfiles.length, 3);
+  assert.equal(settings.selectedProxyProfileId, 'direct');
+});
+
+test('rejects malformed profile backups and keeps validated profiles independent of input', () => {
+  const backup = {
+    format: 'youtube-learning-downloader-backup', version: 1, appVersion: 'test',
+    exportedAt: '2026-10-17T00:00:00.000Z', cookieIncluded: false,
+    data: { settings: { downloadPath: path.resolve('backup-downloads'), maxConcurrent: 2,
+      maxRetries: 2, namingTemplate: '{title}.{ext}', proxyMode: 'manual', proxyUrl: '',
+      proxyProfiles: [{ id: 'work', name: '工作', url: 'http://127.0.0.1:7890' }],
+      selectedProxyProfileId: 'work' }, tasks: [] },
+  };
+  const validated = validateBackupDocument(backup);
+  backup.data.settings.proxyProfiles[0]!.name = 'changed';
+  assert.equal(validated.data.settings.proxyProfiles[0]?.name, '工作');
+  assert.equal(validated.data.settings.proxyUrl, 'http://127.0.0.1:7890');
+  backup.data.settings.proxyProfiles[0]!.url = 'http://user:secret@host:7890';
+  assert.throws(() => validateBackupDocument(backup), /不能包含账号或密码/);
 });
 
 test('rejects unsafe backups and refuses restore while work is running', () => {

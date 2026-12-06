@@ -1,0 +1,87 @@
+[
+  {
+    "elapsedMs": 4009,
+    "type": "phase-start",
+    "phase": "generateTokenMinter"
+  },
+  {
+    "elapsedMs": 4011,
+    "type": "phase-start",
+    "phase": "getDescrambledChallenge"
+  },
+  {
+    "elapsedMs": 4012,
+    "type": "phase-start",
+    "phase": "getChallengeFromHomepage"
+  },
+  {
+    "elapsedMs": 4014,
+    "type": "request-start",
+    "stage": "GET www.youtube.com/"
+  },
+  {
+    "elapsedMs": 4746,
+    "type": "request-end",
+    "stage": "GET www.youtube.com/",
+    "status": 200,
+    "durationMs": 732
+  },
+  {
+    "elapsedMs": 4751,
+    "type": "phase-end",
+    "phase": "getChallengeFromHomepage",
+    "returned": true
+  },
+  {
+    "elapsedMs": 4752,
+    "type": "request-start",
+    "stage": "GET www.google.com/js/th/KzIss4b4Qw1Hc9Vb1OP9i1fIppAV4eRhQ8gm9EkJcZM.js"
+  },
+  {
+    "elapsedMs": 5176,
+    "type": "request-end",
+    "stage": "GET www.google.com/js/th/KzIss4b4Qw1Hc9Vb1OP9i1fIppAV4eRhQ8gm9EkJcZM.js",
+    "status": 200,
+    "durationMs": 424
+  },
+  {
+    "elapsedMs": 5176,
+    "type": "phase-end",
+    "phase": "getDescrambledChallenge",
+    "returned": true
+  },
+  {
+    "elapsedMs": 5268,
+    "type": "request-start",
+    "stage": "POST jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT"
+  },
+  {
+    "elapsedMs": 5627,
+    "type": "request-end",
+    "stage": "POST jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT",
+    "status": 200,
+    "durationMs": 359
+  },
+  {
+    "elapsedMs": 5628,
+    "type": "phase-end",
+    "phase": "generateTokenMinter",
+    "returned": true
+  },
+  {
+    "elapsedMs": 5629,
+    "type": "phase-start",
+    "phase": "tryMintPOT"
+  },
+  {
+    "elapsedMs": 5631,
+    "type": "phase-end",
+    "phase": "tryMintPOT",
+    "returned": true
+  },
+  {
+    "elapsedMs": 5633,
+    "type": "token-generation-result",
+    "hasToken": true
+  }
+]

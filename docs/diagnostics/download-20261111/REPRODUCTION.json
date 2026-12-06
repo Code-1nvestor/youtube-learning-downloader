@@ -1,0 +1,91 @@
+{
+  "cases": [
+    {
+      "label": "cookie-mweb-original-selector",
+      "mode": "mweb",
+      "selector": "315+bestaudio[ext=webm]/315+bestaudio",
+      "exitCode": 1,
+      "elapsedMs": 11175,
+      "timedOut": false,
+      "formatUnavailable": true,
+      "botVerification": false,
+      "cookieExpired": false,
+      "forbidden": false,
+      "networkFailure": false,
+      "sabrMissingUrls": true,
+      "selected": [],
+      "sampleBytes": []
+    },
+    {
+      "label": "cookie-default-original-selector",
+      "mode": "default",
+      "selector": "315+bestaudio[ext=webm]/315+bestaudio",
+      "exitCode": 0,
+      "elapsedMs": 9480,
+      "timedOut": false,
+      "formatUnavailable": false,
+      "botVerification": false,
+      "cookieExpired": false,
+      "forbidden": false,
+      "networkFailure": false,
+      "sabrMissingUrls": true,
+      "selected": [
+        {
+          "id": "315",
+          "width": 3840,
+          "height": 2160,
+          "fps": 60,
+          "protocol": "https"
+        },
+        {
+          "id": "251",
+          "width": null,
+          "height": null,
+          "fps": null,
+          "protocol": "https"
+        }
+      ],
+      "sampleBytes": []
+    },
+    {
+      "label": "sample-315",
+      "mode": "default",
+      "selector": "315",
+      "exitCode": 0,
+      "elapsedMs": 6397,
+      "timedOut": false,
+      "formatUnavailable": false,
+      "botVerification": false,
+      "cookieExpired": false,
+      "forbidden": false,
+      "networkFailure": false,
+      "sabrMissingUrls": true,
+      "selected": [],
+      "sampleBytes": [
+        10241
+      ]
+    },
+    {
+      "label": "sample-251",
+      "mode": "default",
+      "selector": "251",
+      "exitCode": 0,
+      "elapsedMs": 7097,
+      "timedOut": false,
+      "formatUnavailable": false,
+      "botVerification": false,
+      "cookieExpired": false,
+      "forbidden": false,
+      "networkFailure": false,
+      "sabrMissingUrls": true,
+      "selected": [],
+      "sampleBytes": [
+        10241
+      ]
+    }
+  ],
+  "cleanup": {
+    "privateCopyRemoved": true,
+    "originalUnchanged": true
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "profile": "installed-engine-cookie-isolated-electron-tls12-provider",
+  "code": 0,
+  "timedOut": false,
+  "elapsedMs": 14726,
+  "timeline": {
+    "lines": 21,
+    "observedMarkers": [
+      "challengeSolver",
+      "provider",
+      "youtubeExtract",
+      "requestStart"
+    ]
+  },
+  "stderr": {
+    "lines": 45,
+    "observedMarkers": [
+      "challengeSolver",
+      "provider",
+      "youtubeExtract",
+      "requestStart"
+    ]
+  },
+  "video": {
+    "duration": 544,
+    "formats": 36,
+    "maxHeight": 1080,
+    "resolutions": [
+      "48x27",
+      "80x45",
+      "160x90",
+      "320x180",
+      "256x144",
+      "426x240",
+      "640x360",
+      "854x480",
+      "1280x720",
+      "1920x1080"
+    ]
+  },
+  "privateCookieCopyRemoved": true,
+  "originalCookieUnchanged": true
+}

@@ -1,0 +1,18 @@
+{
+  "installedVersion": "0.25.2",
+  "installerExitCode": 0,
+  "queueWasIdleBeforeInstallation": true,
+  "installedFilesMatchValidatedPackage": [
+    "学习资料下载器.exe",
+    "resources/app.asar",
+    "resources/server/index.cjs"
+  ],
+  "providerTls12FlagEnabled": true,
+  "healthStatus": "ok",
+  "engineAvailable": true,
+  "providerAvailable": true,
+  "ffmpegAvailable": true,
+  "cookieContentsReadDuringInstallation": false,
+  "installedVideoParseRetested": false,
+  "packagedVideoParsePreviouslyPassed": true
+}

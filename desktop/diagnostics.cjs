@@ -86,6 +86,23 @@ function safeValue(value, fallback = '未知') {
   return fallback;
 }
 
+function normalizeProxyMode(value, fallback = 'direct') {
+  return value === 'auto' || value === 'manual' || value === 'direct' ? value : fallback;
+}
+
+function proxyModeLabel(value) {
+  switch (normalizeProxyMode(value)) {
+    case 'auto': return '自动探测';
+    case 'manual': return '手动指定';
+    case 'direct': return '直连';
+    default: return '未知';
+  }
+}
+
+function proxyCheckLabel(value) {
+  return value === 'passed' ? '通过' : value === 'failed' ? '失败' : '未执行';
+}
+
 function buildDiagnosticReport({
   appVersion,
   generatedAt = new Date().toISOString(),
@@ -95,6 +112,7 @@ function buildDiagnosticReport({
   isPackaged,
   health,
   settings,
+  networkProxy,
   cookie,
   update,
   logText,
@@ -111,12 +129,45 @@ function buildDiagnosticReport({
     : cookie?.source === 'file'
       ? '本机 Cookie 文件'
       : '未配置';
+  const selectedProxyMode = normalizeProxyMode(
+    networkProxy?.mode ?? settings?.proxyMode,
+    settings?.proxyUrl ? 'manual' : 'direct',
+  );
+  const proxySource = normalizeProxyMode(networkProxy?.source, selectedProxyMode);
+  const proxyAvailable = typeof networkProxy?.available === 'boolean'
+    ? networkProxy.available
+    : Boolean(settings?.proxyUrl);
+  const proxyMessage = redactDiagnosticText(
+    safeValue(networkProxy?.message, '无'),
+    redactionPaths,
+  );
+  const proxyUrl = typeof networkProxy?.url === 'string' && networkProxy.available
+    ? redactDiagnosticText(networkProxy.url, redactionPaths)
+    : '';
+  const proxyAddress = selectedProxyMode === 'direct'
+    ? '直连'
+    : proxyAvailable
+      ? proxyUrl || '未获取'
+      : '未获取';
+  const profileName = redactDiagnosticText(safeValue(networkProxy?.profileName, '未选定'), redactionPaths);
+  const proxyTestedAt = redactDiagnosticText(safeValue(networkProxy?.testedAt, '尚未探测'), redactionPaths);
+  const proxyState = selectedProxyMode === 'manual' && proxyAvailable
+    ? '手动指定（未预探测）'
+    : proxyAvailable ? '可用' : '不可用';
+  const proxyChecks = Array.isArray(networkProxy?.checks)
+    ? networkProxy.checks.map((check) => redactDiagnosticText(
+      `- ${safeValue(check?.profileName)} (${safeValue(check?.url, '直连')}): 端口连接=${proxyCheckLabel(check?.tcp)}, YouTube 出口=${proxyCheckLabel(check?.exit)}, 耗时=${safeValue(check?.elapsedMs)}ms, 原因=${safeValue(check?.reason, '无')}`,
+      redactionPaths,
+    ))
+    : [];
+  const proxyConfigured = Boolean(settings?.proxyUrl)
+    || (Array.isArray(settings?.proxyProfiles) && settings.proxyProfiles.some((profile) => Boolean(profile?.url)));
 
   return [
     '学习资料下载器 - 诊断报告',
     '========================================',
     `生成时间: ${safeValue(generatedAt)}`,
-    '隐私说明: 本报告不会主动包含 Cookie 内容、代理地址、下载目录或完整用户目录。发送前仍建议人工浏览一遍。',
+    '隐私说明: 本报告不会主动包含 Cookie 内容、下载目录或完整用户目录；代理有效地址仅以脱敏形式记录。发送前仍建议人工浏览一遍。',
     '',
     '[应用]',
     `版本: ${safeValue(appVersion)}`,
@@ -136,7 +187,17 @@ function buildDiagnosticReport({
     `下载目录已配置: ${yesNo(Boolean(settings?.downloadPath))}`,
     `同时下载数量: ${safeValue(settings?.maxConcurrent)}`,
     `网络失败自动重试: ${safeValue(settings?.maxRetries)} 次`,
-    `代理已配置: ${yesNo(Boolean(settings?.proxyUrl))}`,
+    `代理已配置: ${yesNo(proxyConfigured)}`,
+    `代理模式: ${proxyModeLabel(selectedProxyMode)}`,
+    `代理来源: ${proxyModeLabel(proxySource)}`,
+    `有效代理状态: ${proxyState}`,
+    `生效代理档位: ${profileName}`,
+    `有效代理地址: ${proxyAddress}`,
+    `最近代理探测: ${proxyTestedAt}`,
+    `代理探测缓存: ${yesNo(Boolean(networkProxy?.cached))}`,
+    `代理状态说明: ${proxyMessage}`,
+    '代理探测明细:',
+    ...(proxyChecks.length > 0 ? proxyChecks : [selectedProxyMode === 'manual' ? '(手动模式不预探测)' : '(暂无探测记录)']),
     `设置可持久化: ${yesNo(Boolean(settings?.persistent))}`,
     '',
     '[Cookie]',
@@ -170,11 +231,12 @@ function createDiagnosticActions({
 }) {
   return Object.freeze({
     saveReport: async () => {
-      const [health, settings, cookie, update] = await Promise.all([
+      const [health, settings, cookie, update, networkProxy] = await Promise.all([
         loadApi('/api/health'),
         loadApi('/api/settings'),
         loadApi('/api/auth/cookie'),
         loadApi('/api/runtime/yt-dlp'),
+        loadApi('/api/settings/proxy-status'),
       ]);
       const logText = readLogTail(paths.logFile);
       const generatedAt = now();
@@ -187,6 +249,7 @@ function createDiagnosticActions({
         isPackaged,
         health,
         settings,
+        networkProxy,
         cookie,
         update,
         logText,

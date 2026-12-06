@@ -1,0 +1,3 @@
+88a28181c185bb45152ba7afc970521a8a676aacf2bd9872db5da5afe65f0e7d  学习资料下载器 0.25.5.exe
+827a00226492a3c227c0df78f063dfd062db66d7ef7d6dbfba826cf5ecefadee  学习资料下载器 Setup 0.25.5.exe
+cefb4f2fc6624918504af7c5a463cd39ba17a15c84a45823f09e0ad65b3ba880  学习资料下载器 Setup 0.25.5.exe.blockmap

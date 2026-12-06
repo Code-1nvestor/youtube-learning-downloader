@@ -122,3 +122,58 @@ test('rejects overlapping connection tests', async () => {
   release();
   await first;
 });
+
+test('connection diagnostics report the same proxy snapshot passed to the parse even if settings change', async () => {
+  const settings = { proxyMode: 'auto', proxyUrl: 'http://saved-manual:8080' };
+  let receivedProxy: string | undefined;
+  const ytDlp = { resolve: async (_query: string, _auth: string, proxy?: string) => {
+    receivedProxy = proxy;
+    settings.proxyMode = 'manual';
+    return { kind: 'video', title: 'proxy fixture', videos: [] };
+  } } as unknown as YtDlpService;
+  const cookie = { getStatus: () => ({ configured: false, source: 'none' }), recordVerification: () => {} } as unknown as CookieService;
+  const service = new ConnectivityService(ytDlp,
+    { getSettings: () => ({ ...settings }) } as unknown as SettingsService, cookie,
+    async () => ({ mode: 'auto', source: 'auto', url: 'http://127.0.0.1:10808', available: true }));
+  const result = await service.testYouTube();
+  assert.equal(result.ok, true);
+  assert.equal(receivedProxy, 'http://127.0.0.1:10808');
+  assert.equal(result.effectiveProxyUrl, receivedProxy);
+  assert.equal(result.proxyMode, 'auto');
+  assert.equal(result.proxySource, 'auto');
+  assert.equal(settings.proxyMode, 'manual');
+});
+
+test('failed auto probes are displayed without making a misleading connection attempt', async () => {
+  let attempts = 0;
+  const ytDlp = { resolve: async () => { attempts++; throw new Error('must not parse'); } } as unknown as YtDlpService;
+  const cookie = { getStatus: () => ({ configured: false, source: 'none' }), recordVerification: () => {} } as unknown as CookieService;
+  const service = new ConnectivityService(ytDlp,
+    { getSettings: () => ({ proxyMode: 'auto', proxyUrl: 'http://old:7890' }) } as unknown as SettingsService,
+    cookie, async () => ({ mode: 'auto', source: 'auto', url: '', available: false, message: '所有代理档位均不可用' }));
+  const result = await service.testYouTube();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'NETWORK_ERROR');
+  assert.equal(result.proxyMode, 'auto');
+  assert.equal(result.proxyConfigured, false);
+  assert.equal(result.proxyMessage, '所有代理档位均不可用');
+  assert.equal(attempts, 0);
+});
+
+test('explicit direct mode parses without a proxy and reports it as available', async () => {
+  let receivedProxy: string | undefined;
+  const ytDlp = { resolve: async (_query: string, _auth: string, proxy?: string) => {
+    receivedProxy = proxy;
+    return { kind: 'video', title: 'direct fixture', videos: [] };
+  } } as unknown as YtDlpService;
+  const cookie = { getStatus: () => ({ configured: false, source: 'none' }), recordVerification: () => {} } as unknown as CookieService;
+  const service = new ConnectivityService(ytDlp,
+    { getSettings: () => ({ proxyMode: 'direct', proxyUrl: 'http://saved:7890' }) } as unknown as SettingsService,
+    cookie, async () => ({ mode: 'direct', source: 'direct', url: '', available: true, message: '直连出口探测通过' }));
+  const result = await service.testYouTube();
+  assert.equal(result.ok, true);
+  assert.equal(receivedProxy, '');
+  assert.equal(result.proxyConfigured, false);
+  assert.equal(result.proxyMode, 'direct');
+  assert.match(result.proxyMessage ?? '', /直连/);
+});

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { RunProcessOptions } from '../server/core/process.ts';
+import { AppError } from '../server/types/errors.ts';
 import {
   buildBrowserProcessSnapshotArgs,
   buildBrowserCookieSnapshotArgs,
@@ -101,4 +103,37 @@ test('browser process snapshot command uses only the mapped process name', () =>
   const args = buildBrowserProcessSnapshotArgs('chrome');
   assert.equal(args.at(0), '-NoLogo');
   assert.match(args.at(-1) ?? '', /ConvertTo-Json -Compress/);
+});
+
+test('Cookie snapshot export reads an async proxy for every export and keeps direct access explicit', async () => {
+  let proxyUrl = 'http://127.0.0.1:10808';
+  let observedEnv: NodeJS.ProcessEnv | undefined;
+  const calls: string[][] = [];
+  const options = {
+    binary: 'yt-dlp', browser: 'chrome' as const, outputPath: 'snapshot.txt',
+    getProxyUrl: async () => proxyUrl,
+    run: async (_command: string, args: string[], processOptions?: RunProcessOptions) => {
+      calls.push(args);
+      observedEnv = processOptions?.env;
+      return { stdout: '', stderr: '', exitCode: 0, durationMs: 1 };
+    },
+  };
+  await exportBrowserCookieSnapshot(options);
+  proxyUrl = '';
+  await exportBrowserCookieSnapshot(options);
+  assert.equal(calls[0]?.[calls[0].indexOf('--proxy') + 1], 'http://127.0.0.1:10808');
+  assert.equal(calls[1]?.includes('--proxy'), false);
+  assert.equal(calls[1]?.includes('--ignore-config'), true);
+  assert.equal(observedEnv?.no_proxy, '*');
+  assert.equal(buildBrowserCookieSnapshotArgs('chrome', 'snapshot.txt', undefined, '').includes('--proxy'), false);
+});
+
+test('Cookie export reports unavailable proxy instead of requesting a new browser login', async () => {
+  let reports = 0;
+  await assert.rejects(exportBrowserCookieSnapshot({
+    binary: 'fake-yt-dlp', browser: 'chrome', outputPath: 'snapshot.txt', proxyUrl: 'http://127.0.0.1:10808',
+    onProxyFailure: () => { reports++; },
+    run: async () => ({ stdout: '', stderr: 'ERROR: Connection refused', exitCode: 1, durationMs: 1 }),
+  }), (error: unknown) => error instanceof AppError && error.code === 'NETWORK_ERROR' && /代理不可用/.test(error.message));
+  assert.equal(reports, 1);
 });

@@ -38,8 +38,15 @@ function diagnosticApiFixture(route: string): Promise<Record<string, unknown>> {
       maxConcurrent: 2,
       maxRetries: 2,
       namingTemplate: '{title}.{ext}',
+      proxyMode: 'manual',
       proxyUrl: 'http://127.0.0.1:7890',
       persistent: true,
+    },
+    '/api/settings/proxy-status': {
+      mode: 'manual',
+      source: 'manual',
+      url: 'http://student:proxy-secret@127.0.0.1:7890',
+      available: true,
     },
     '/api/auth/cookie': {
       configured: true,
@@ -140,9 +147,82 @@ test('builds a useful whitelist report without copying private settings', () => 
   assert.match(report, /代理已配置: 是/);
   assert.match(report, /来源: 本机 Cookie 文件/);
   assert.match(report, /<DOWNLOAD_DIR>/);
-  for (const privateValue of ['Secret Course', 'private/{title}', '127.0.0.1:7890', 'private-cookies.txt']) {
+  for (const privateValue of ['Secret Course', 'private/{title}', 'proxy-secret', 'private-cookies.txt']) {
     assert.doesNotMatch(report, new RegExp(privateValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
+});
+
+test('includes the selected profile and probe time while redacting addresses and failure details', () => {
+  const report = buildDiagnosticReport({
+    appVersion: '0.25.1',
+    generatedAt: '2026-10-07T00:00:00.000Z',
+    platform: 'win32',
+    arch: 'x64',
+    osRelease: 'test-release',
+    isPackaged: true,
+    health: {},
+    settings: { proxyMode: 'auto', proxyUrl: '', proxyProfiles: [{ id: 'clash', name: 'Clash', url: 'http://127.0.0.1:7890' }] },
+    networkProxy: {
+      mode: 'auto',
+      source: 'auto',
+      url: 'http://student:proxy-secret@proxy.example:7890',
+      available: true,
+      profileId: 'clash',
+      profileName: 'Clash',
+      testedAt: '2026-10-17T03:00:00.000Z',
+      cached: true,
+      checks: [
+        { profileId: 'v2rayn', profileName: 'v2rayN', url: 'http://student:failed-secret@proxy.example:10808', tcp: 'failed', exit: 'skipped', elapsedMs: 2, reason: '端口无监听 http://student:reason-secret@proxy.example:10808' },
+        { profileId: 'clash', profileName: 'Clash', url: 'http://127.0.0.1:7890', tcp: 'passed', exit: 'passed', elapsedMs: 230 },
+      ],
+    },
+    cookie: {},
+    update: {},
+    logText: '',
+  });
+
+  assert.match(report, /代理已配置: 是/);
+  assert.match(report, /代理模式: 自动探测/);
+  assert.match(report, /代理来源: 自动探测/);
+  assert.match(report, /有效代理状态: 可用/);
+  assert.match(report, /生效代理档位: Clash/);
+  assert.match(report, /最近代理探测: 2026-10-17T03:00:00.000Z/);
+  assert.match(report, /代理探测缓存: 是/);
+  assert.match(report, /端口连接=失败, YouTube 出口=未执行/);
+  assert.match(report, /端口无监听/);
+  assert.match(report, /端口连接=通过, YouTube 出口=通过/);
+  assert.match(report, /有效代理地址: http:\/\/<REDACTED>@proxy\.example:7890/);
+  assert.doesNotMatch(report, /proxy-secret|failed-secret|reason-secret/);
+});
+
+test('describes a manual proxy as selected rather than claiming it was probed', () => {
+  const report = buildDiagnosticReport({
+    settings: { proxyMode: 'manual' },
+    networkProxy: { mode: 'manual', source: 'manual', url: 'http://127.0.0.1:7890', profileName: 'Clash', available: true },
+  });
+  assert.match(report, /代理模式: 手动指定/);
+  assert.match(report, /有效代理状态: 手动指定（未预探测）/);
+  assert.match(report, /最近代理探测: 尚未探测/);
+  assert.match(report, /手动模式不预探测/);
+});
+
+test('keeps the explicit all-proxies-unavailable error and both failed profile records', () => {
+  const report = buildDiagnosticReport({
+    settings: { proxyMode: 'auto' },
+    networkProxy: {
+      mode: 'auto', source: 'auto', url: '', available: false,
+      message: '所有代理档位均不可用，请检查代理软件是否启动',
+      testedAt: '2026-10-17T03:00:00.000Z',
+      checks: ['Clash', 'v2rayN'].map((name, index) => ({
+        profileId: name, profileName: name, url: `http://127.0.0.1:${index ? 10808 : 7890}`,
+        tcp: 'failed', exit: 'skipped', elapsedMs: 1, reason: '端口无监听，未执行出口验证',
+      })),
+    },
+  });
+  assert.match(report, /有效代理状态: 不可用/);
+  assert.match(report, /所有代理档位均不可用，请检查代理软件是否启动/);
+  assert.match(report, /Clash \(http:\/\/127\.0\.0\.1:7890\): 端口连接=失败, YouTube 出口=未执行/);
+  assert.match(report, /v2rayN \(http:\/\/127\.0\.0\.1:10808\): 端口连接=失败, YouTube 出口=未执行/);
 });
 
 test('identifies a Chrome Cookie snapshot without exposing its file', () => {
@@ -219,7 +299,7 @@ test('desktop diagnostic action saves a UTF-8 report only after confirmation', a
     assert.equal(saved.startsWith('\uFEFF'), true);
     assert.match(saved, /版本: 0\.14\.0/);
     assert.match(saved, /<APP_DATA>/);
-    assert.doesNotMatch(saved, /private-cookie-value|private-app-data|Private Downloads|127\.0\.0\.1:7890/);
+    assert.doesNotMatch(saved, /private-cookie-value|private-app-data|Private Downloads|proxy-secret/);
     assert.match(JSON.stringify(dialogOptions), /保存脱敏诊断报告/);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });

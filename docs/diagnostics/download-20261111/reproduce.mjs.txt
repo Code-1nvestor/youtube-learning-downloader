@@ -1,0 +1,75 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { currentWindowsIdentity } from '../../server/core/sensitive-file.ts';
+
+const data = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const resources = '<APP_ROOT>/resources';
+const target = '<MEDIA_URL>';
+const selector = '315+bestaudio[ext=webm]/315+bestaudio';
+const binary = path.join(data, 'tools', 'yt-dlp.exe');
+const identity = currentWindowsIdentity();
+if (!identity) throw new Error('Cannot establish private file owner');
+const config = JSON.parse(fs.readFileSync(path.join(data, '.cookies/config.json'), 'utf8'));
+const name = { managed: 'youtube-auth.txt', snapshot: 'chrome-snapshot.txt', file: 'cookies.txt' }[config.source];
+if (!name) throw new Error('No supported saved Cookie source');
+const original = path.join(data, '.cookies', name);
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-download-check-'));
+const cookie = path.join(directory, 'auth.txt');
+const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const cases = [];
+let originalHash;
+const safeId = id => /^[\w.-]{1,40}$/.test(id ?? '') ? id : 'other';
+function run(label, mode, format, sample = false) {
+  fs.copyFileSync(original, cookie, fs.constants.COPYFILE_EXCL);
+  try {
+    const args = ['--ignore-config', '--no-cache-dir', '--encoding', 'utf-8', '--no-playlist',
+      '--socket-timeout', '14', '--retries', '0', '--extractor-retries', '0',
+      '--js-runtimes', `deno:${resources}/bin/deno.exe`, '--remote-components', 'ejs:npm',
+      '--proxy', 'http://127.0.0.1:10808', '--cookies', cookie, '-f', format];
+    if (mode === 'mweb') args.push('--plugin-dirs', `${resources}/components/bgutil/versions/1.3.2`,
+      '--extractor-args', 'youtube:player_client=mweb', '--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416');
+    if (sample) args.push('--test', '--no-part', '--no-overwrites', '-o', path.join(directory, `${label}.%(ext)s`));
+    else args.push('--simulate', '--dump-single-json');
+    args.push(target);
+    const started = Date.now();
+    const result = spawnSync(binary, args, { windowsHide: true, encoding: 'utf8', timeout: 55_000, maxBuffer: 12 * 1024 * 1024 });
+    const err = result.stderr ?? '';
+    let parsed;
+    if (!sample) { try { parsed = JSON.parse(result.stdout); } catch {} }
+    const selected = (parsed?.requested_formats ?? []).map(f => ({ id: safeId(f.format_id), width: f.width, height: f.height, fps: f.fps, protocol: f.protocol }));
+    const entry = { label, mode, selector: format, exitCode: result.status, elapsedMs: Date.now() - started,
+      timedOut: result.error?.code === 'ETIMEDOUT',
+      formatUnavailable: /requested formats? (?:is|are) not available/i.test(err),
+      botVerification: /not a bot|sign in to confirm/i.test(err),
+      cookieExpired: /cookies?.{0,100}(?:no longer valid|expired|rotated)/i.test(err),
+      forbidden: /HTTP Error 403/i.test(err),
+      networkFailure: /BAD_DECRYPT|certificate verify failed|ProxyError|timed out/i.test(err),
+      sabrMissingUrls: /missing a URL|forcing SABR|SABR.only streaming/i.test(err),
+      selected, sampleBytes: fs.readdirSync(directory).filter(n => n.startsWith(label + '.')).map(n => fs.statSync(path.join(directory, n)).size) };
+    cases.push(entry);
+    console.log(JSON.stringify(entry));
+    return { entry, parsed };
+  } finally { fs.rmSync(cookie, { force: true }); }
+}
+try {
+  execFileSync('icacls.exe', [directory, '/inheritance:r', '/grant:r', `${identity}:(OI)(CI)(F)`], { windowsHide: true, stdio: 'ignore' });
+  originalHash = hash(original);
+  run('cookie-mweb-original-selector', 'mweb', selector);
+  const fallback = run('cookie-default-original-selector', 'default', selector);
+  if (fallback.entry.exitCode === 0) {
+    for (const track of fallback.parsed?.requested_formats ?? []) {
+      if (track.protocol !== 'https' || !/^[0-9]+$/.test(track.format_id)) throw new Error('Unexpected sample protocol/format');
+      run(`sample-${track.format_id}`, 'default', track.format_id, true);
+    }
+  }
+} finally {
+  // Only files created in this owned, private directory; never touch the saved Cookie.
+  for (const filename of fs.readdirSync(directory)) fs.unlinkSync(path.join(directory, filename));
+  fs.rmdirSync(directory);
+  const cleanup = { privateCopyRemoved: !fs.existsSync(directory), originalUnchanged: originalHash !== undefined && originalHash === hash(original) };
+  console.log(JSON.stringify(cleanup));
+  fs.writeFileSync(new URL('./REPRODUCTION.json', import.meta.url), JSON.stringify({ videoId: '<MEDIA>', cases, cleanup }, null, 2));
+}

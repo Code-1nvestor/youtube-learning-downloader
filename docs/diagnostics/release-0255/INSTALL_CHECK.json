@@ -1,0 +1,19 @@
+{
+  "version": "0.25.5",
+  "installedFilesMatch": [
+    "学习资料下载器.exe",
+    "resources/app.asar",
+    "resources/server/index.cjs",
+    "resources\\client\\assets\\index-Ca93eost.js",
+    "resources\\client\\assets\\index-DQI89bgh.css",
+    "resources\\client\\icon-192.png",
+    "resources\\client\\icon-512.png",
+    "resources\\client\\icon.svg",
+    "resources\\client\\index.html",
+    "resources\\client\\manifest.webmanifest",
+    "resources\\client\\registerSW.js",
+    "resources\\client\\sw.js",
+    "resources\\client\\workbox-9c191d2f.js"
+  ],
+  "taskRecordsUnchanged": true
+}

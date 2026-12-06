@@ -1,0 +1,54 @@
+[
+  {
+    "label": "installed-anonymous",
+    "code": 1,
+    "timedOut": false,
+    "elapsedMs": 6639,
+    "timeline": {
+      "lines": 16,
+      "observedMarkers": [
+        "loginChallenge",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "requestStart"
+      ]
+    },
+    "stderr": {
+      "lines": 39,
+      "observedMarkers": [
+        "loginChallenge",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "requestStart"
+      ]
+    }
+  },
+  {
+    "label": "2026.08.19-anonymous",
+    "code": 1,
+    "timedOut": false,
+    "elapsedMs": 5834,
+    "timeline": {
+      "lines": 15,
+      "observedMarkers": [
+        "loginChallenge",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "requestStart"
+      ]
+    },
+    "stderr": {
+      "lines": 35,
+      "observedMarkers": [
+        "loginChallenge",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "requestStart"
+      ]
+    }
+  }
+]

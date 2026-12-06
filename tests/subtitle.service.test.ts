@@ -54,7 +54,7 @@ test('downloads subtitles through a temporary SRT file and cleans it afterwards'
     ffmpegBinary: 'C:\\Tools\\ffmpeg.exe',
     denoBinary: 'C:\\Tools\\deno.exe',
     outputRoot: 'C:\\Downloads',
-    getProxyUrl: () => 'socks5://127.0.0.1:1080',
+    getProxyUrl: async () => 'socks5://127.0.0.1:1080',
     runProcess: async (_command, args) => {
       observedArgs = args;
       const outputIndex = args.indexOf('-o');
@@ -151,4 +151,48 @@ test('keeps unavailable subtitle tracks as a specific not-found error', async ()
     service.download('https://www.youtube.com/watch?v=YE7VzlLtp-4', 'zh-Hans', false),
     (error: unknown) => error instanceof AppError && error.code === 'NOT_FOUND',
   );
+});
+
+test('subtitle fetching resolves the current proxy anew and preserves explicit direct access', async () => {
+  let proxyUrl = 'http://127.0.0.1:10808';
+  let observedEnv: NodeJS.ProcessEnv | undefined;
+  const calls: string[][] = [];
+  const ytDlpService = {
+    resolve: async () => ({
+      kind: 'video', title: 'Subtitle test',
+      videos: [{ id: 'YE7VzlLtp-4', subtitles: [] }],
+    }),
+  } as unknown as YtDlpService;
+  const service = new SubtitleService(ytDlpService, {
+    binary: 'fake-yt-dlp', outputRoot: 'C:\\Downloads',
+    getProxyUrl: async () => proxyUrl,
+    runProcess: async (_command, args, options) => {
+      calls.push(args);
+      observedEnv = options?.env;
+      const template = args[args.indexOf('-o') + 1];
+      assert.ok(template);
+      fs.writeFileSync(path.join(path.dirname(template), 'subtitle.en.srt'), '1\n00:00:00,000 --> 00:00:01,000\nHello\n');
+      return { stdout: '', stderr: '', exitCode: 0, durationMs: 1 };
+    },
+  });
+  await service.download('https://www.youtube.com/watch?v=YE7VzlLtp-4', 'en', false);
+  proxyUrl = '';
+  await service.download('https://www.youtube.com/watch?v=YE7VzlLtp-4', 'en', false);
+  assert.equal(calls[0]?.[calls[0].indexOf('--proxy') + 1], 'http://127.0.0.1:10808');
+  assert.equal(calls[1]?.includes('--proxy'), false);
+  assert.equal(calls[1]?.includes('--ignore-config'), true);
+  assert.equal(observedEnv?.no_proxy, '*');
+});
+
+test('subtitle transport failures report the selected proxy as unavailable', async () => {
+  let reportedUrl = '';
+  const ytDlp = { resolve: async () => ({ kind: 'video', videos: [{ id: 'YE7VzlLtp-4' }] }) } as unknown as YtDlpService;
+  const service = new SubtitleService(ytDlp, {
+    binary: 'fake-yt-dlp', outputRoot: 'C:\\Downloads', getProxyUrl: () => 'http://127.0.0.1:10808',
+    onProxyFailure: (url) => { reportedUrl = url; },
+    runProcess: async () => ({ stdout: '', stderr: 'ERROR: ProxyError: Connection refused', exitCode: 1, durationMs: 1 }),
+  });
+  await assert.rejects(service.download('https://www.youtube.com/watch?v=YE7VzlLtp-4', 'en', false),
+    (error: unknown) => error instanceof AppError && error.code === 'NETWORK_ERROR' && /代理不可用/.test(error.message));
+  assert.equal(reportedUrl, 'http://127.0.0.1:10808');
 });

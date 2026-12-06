@@ -1,0 +1,21 @@
+{
+  "startedAt": "2026-11-09T14:55:34.877Z",
+  "cases": [
+    {
+      "modes": [
+        "mweb",
+        "default"
+      ],
+      "accessMode": "direct",
+      "authentication": "cookie",
+      "highest": 2160,
+      "videoTracks": 47,
+      "audioTracks": 16
+    }
+  ],
+  "cleanup": {
+    "protectedCopy": true,
+    "privateCopyRemoved": true,
+    "originalUnchanged": true
+  }
+}

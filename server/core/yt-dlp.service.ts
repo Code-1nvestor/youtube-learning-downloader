@@ -29,8 +29,8 @@ import {
   type RunProcessOptions,
 } from './process.ts';
 import { classifyQuery } from './url-classifier.ts';
-import { translateYtDlpError } from './yt-dlp-errors.ts';
-import { injectYtDlpNetworkArgs } from './yt-dlp-network.ts';
+import { contextualizeYtDlpProxyError, translateYtDlpError } from './yt-dlp-errors.ts';
+import { getYtDlpProcessEnv, injectYtDlpNetworkArgs, type ProxyFailureReporter, type ProxyUrlProvider } from './yt-dlp-network.ts';
 import { getYtDlpRuntimeArgs, type YoutubeRuntimeConfig } from './yt-dlp-runtime.ts';
 import { AppError } from '../types/errors.ts';
 import type { CookieArg } from '../types/auth.ts';
@@ -61,7 +61,8 @@ export interface YtDlpServiceOptions {
   /** Cookie 参数提供者（可选，运行时动态读取） */
   getCookieArg?: () => CookieArg | undefined;
   /** 代理地址提供者（可选，运行时动态读取） */
-  getProxyUrl?: () => string | undefined;
+  getProxyUrl?: ProxyUrlProvider;
+  onProxyFailure?: ProxyFailureReporter;
   /** 温和模式配置提供者（解析请求时动态读取） */
   getGentleSettings?: () => GentleSettings;
   /** 测试可替换进程执行器。 */
@@ -76,10 +77,11 @@ type ProcessRunner = (
   options?: RunProcessOptions,
 ) => Promise<ProcessResult>;
 
-const DEFAULT_OPTIONS: Required<Omit<YtDlpServiceOptions, 'denoBinary' | 'getYoutubeRuntimeConfig' | 'getCookieArg' | 'getProxyUrl' | 'getGentleSettings' | 'runProcess'>> = {
+const DEFAULT_OPTIONS: Required<Omit<YtDlpServiceOptions, 'denoBinary' | 'getYoutubeRuntimeConfig' | 'getCookieArg' | 'getProxyUrl' | 'onProxyFailure' | 'getGentleSettings' | 'runProcess'>> = {
   binary: 'yt-dlp',
   timeoutMs: 60_000,
 };
+const DEFAULT_CLIENT_RETRY_TIMEOUT_MS = 25_000;
 
 // ————————————————————————————————————————————
 // yt-dlp 原始 JSON 结构（只声明用到的字段，其余允许存在）
@@ -142,7 +144,8 @@ export class YtDlpService {
   private readonly denoBinary?: string;
   private readonly getYoutubeRuntimeConfig?: () => YoutubeRuntimeConfig;
   private readonly getCookieArg?: () => CookieArg | undefined;
-  private readonly getProxyUrl?: () => string | undefined;
+  private readonly getProxyUrl?: ProxyUrlProvider;
+  private readonly onProxyFailure?: ProxyFailureReporter;
   private readonly getGentleSettings?: () => GentleSettings;
   private readonly processRunner: ProcessRunner;
 
@@ -153,6 +156,7 @@ export class YtDlpService {
     this.getYoutubeRuntimeConfig = options.getYoutubeRuntimeConfig;
     this.getCookieArg = options.getCookieArg;
     this.getProxyUrl = options.getProxyUrl;
+    this.onProxyFailure = options.onProxyFailure;
     this.getGentleSettings = options.getGentleSettings;
     this.processRunner = options.runProcess ?? runProcess;
   }
@@ -193,16 +197,20 @@ export class YtDlpService {
   async resolve(
     query: string,
     authentication: ResolveAuthenticationPolicy = 'auto',
+    proxyUrlOverride?: string,
   ): Promise<ResolveResult> {
     const { kind, normalized } = classifyQuery(query);
+    const proxyUrl = proxyUrlOverride !== undefined
+      ? proxyUrlOverride
+      : await this.getProxyUrl?.();
 
     switch (kind) {
       case 'video':
-        return this.resolveVideo(normalized, authentication);
+        return this.resolveVideo(normalized, authentication, proxyUrl);
       case 'playlist':
       case 'channel':
         // 频道与播放列表结构一致（都是视频集合），复用同一实现
-        return this.resolvePlaylist(normalized, kind, undefined, authentication);
+        return this.resolvePlaylist(normalized, kind, undefined, authentication, proxyUrl);
       case 'search':
         // 搜索 = yt-dlp 的 ytsearch 协议，复用播放列表解析
         return this.resolvePlaylist(
@@ -210,6 +218,7 @@ export class YtDlpService {
           'playlist',
           `搜索: ${normalized}`,
           authentication,
+          proxyUrl,
         );
     }
   }
@@ -223,13 +232,37 @@ export class YtDlpService {
   private async resolveVideo(
     url: string,
     authentication: ResolveAuthenticationPolicy,
+    proxyUrl?: string,
   ): Promise<ResolveResult> {
     const args = ['--dump-json', '--no-playlist', '--no-warnings', url];
-    const execution = await this.execForPolicy(args, `解析视频失败`, authentication);
+    const contextMessage = '解析视频失败';
+    const execution = await this.execForPolicy(args, contextMessage, authentication, proxyUrl);
 
     const raw = this.parseJsonLine<RawEntry>(execution.result.stdout);
-    const video = this.mapToVideoInfo(raw, execution.authentication, execution.accessMode);
+    let video = this.mapToVideoInfo(raw, execution.authentication, execution.accessMode);
+    const videoTracks = video.formats.filter((format) => format.hasVideo);
+    // A logged-in mweb session can lose its adaptive streams to SABR and keep only itag 18.
+    // This also happens with genuinely low-resolution uploads, so keep the result unless the retry improves it.
+    if (video.id && execution.authentication === 'cookie' && execution.accessMode === 'pot'
+      && videoTracks.length === 1 && videoTracks[0]?.formatId === '18') {
+      console.info('[yt-dlp] 登录态 mweb 仅返回 360P 格式 18，补试默认客户端');
+      try {
+        const retry = await this.exec(args, contextMessage, 'cookie', 'direct', proxyUrl,
+          Math.min(this.timeoutMs, DEFAULT_CLIENT_RETRY_TIMEOUT_MS));
+        const retryVideo = this.mapToVideoInfo(this.parseJsonLine<RawEntry>(retry.stdout), 'cookie', 'direct');
+        if (retryVideo.id === video.id && retryVideo.formats.some((format) =>
+          format.hasVideo && Number.parseInt(format.qualityLabel, 10) > 360)) {
+          video = retryVideo;
+        }
+      } catch (error) {
+        const proxyFailed = error instanceof AppError
+          && (error.details as { proxyUnavailable?: boolean } | undefined)?.proxyUnavailable === true;
+        video.qualityProbeFailure = proxyFailed ? 'proxy' : 'other';
+        console.warn(`[yt-dlp] 高清补试失败（${proxyFailed ? '代理连接失败或超时' : error instanceof AppError ? error.code : '未知原因'}），保留已解析的格式`);
+      }
+    }
 
+    if (execution.anonymousLoginRequired) video.anonymousLoginRequired = true;
     return { kind: 'video', title: video.title, videos: [video] };
   }
 
@@ -245,9 +278,10 @@ export class YtDlpService {
     kind: 'playlist' | 'channel',
     titleOverride?: string,
     authentication: ResolveAuthenticationPolicy = 'auto',
+    proxyUrl?: string,
   ): Promise<ResolveResult> {
     const args = ['--flat-playlist', '-J', '--no-warnings', url];
-    const execution = await this.execForPolicy(args, `解析播放列表失败`, authentication);
+    const execution = await this.execForPolicy(args, `解析播放列表失败`, authentication, proxyUrl);
 
     const raw = this.parseJsonLine<RawPlaylistJson>(execution.result.stdout);
     const entries = raw.entries ?? [];
@@ -283,15 +317,18 @@ export class YtDlpService {
     contextMessage: string,
     authentication: AuthenticationMode,
     accessMode: YoutubeAccessMode,
+    proxyUrl?: string,
+    timeoutMs = this.timeoutMs,
   ): Promise<ProcessResult> {
     try {
-      const finalArgs = this.buildResolveArgs(args, authentication === 'cookie', accessMode);
+      const finalArgs = this.buildResolveArgs(args, authentication === 'cookie', accessMode, proxyUrl);
       const result = await this.processRunner(this.binary, finalArgs, {
-        timeoutMs: this.timeoutMs,
+        timeoutMs,
+        env: getYtDlpProcessEnv(proxyUrl),
       });
 
       if (result.exitCode !== 0) {
-        throw translateYtDlpError(result.stderr, contextMessage);
+        throw translateYtDlpError(result.stderr, contextMessage, 'resolve');
       }
       return result;
     } catch (err) {
@@ -302,7 +339,7 @@ export class YtDlpService {
           { binary: this.binary },
         );
       }
-      throw err;
+      throw contextualizeYtDlpProxyError(err, proxyUrl, this.onProxyFailure);
     }
   }
 
@@ -313,24 +350,29 @@ export class YtDlpService {
   private async execAnonymousFirst(
     args: string[],
     contextMessage: string,
+    proxyUrl?: string,
   ): Promise<{
     result: ProcessResult;
     authentication: AuthenticationMode;
+    anonymousLoginRequired?: boolean;
     accessMode: YoutubeAccessMode;
   }> {
     const accessMode = this.preferredAccessMode();
     try {
       return {
-        result: await this.exec(args, contextMessage, 'anonymous', accessMode),
+        result: await this.exec(args, contextMessage, 'anonymous', accessMode, proxyUrl),
         authentication: 'anonymous',
         accessMode,
       };
     } catch (error) {
       if (!this.getCookieArg?.() || !shouldRetryResolveWithCookie(error)) throw error;
-      console.warn(`[yt-dlp] 匿名${contextMessage}，改用 Cookie 兜底；不会合并或覆盖匿名格式列表`);
+      const anonymousLoginRequired = error instanceof AppError
+        && (error.details as { loginRequired?: boolean } | undefined)?.loginRequired === true;
+      console.warn(`[yt-dlp] 匿名${contextMessage}（${anonymousLoginRequired ? '登录验证' : error instanceof AppError ? error.code : '未知原因'}），改用 Cookie 重试`);
       return {
-        result: await this.exec(args, contextMessage, 'cookie', accessMode),
+        result: await this.exec(args, contextMessage, 'cookie', accessMode, proxyUrl),
         authentication: 'cookie',
+        anonymousLoginRequired,
         accessMode,
       };
     }
@@ -340,18 +382,20 @@ export class YtDlpService {
     args: string[],
     contextMessage: string,
     authentication: ResolveAuthenticationPolicy,
+    proxyUrl?: string,
   ): Promise<{
     result: ProcessResult;
     authentication: AuthenticationMode;
+    anonymousLoginRequired?: boolean;
     accessMode: YoutubeAccessMode;
   }> {
-    if (authentication === 'auto') return this.execAnonymousFirst(args, contextMessage);
+    if (authentication === 'auto') return this.execAnonymousFirst(args, contextMessage, proxyUrl);
     if (authentication === 'cookie' && !this.getCookieArg?.()) {
       throw new AppError('COOKIE_ERROR', '当前没有可用的 Cookie 配置');
     }
     const accessMode = this.preferredAccessMode();
     return {
-      result: await this.exec(args, contextMessage, authentication, accessMode),
+      result: await this.exec(args, contextMessage, authentication, accessMode, proxyUrl),
       authentication,
       accessMode,
     };
@@ -362,10 +406,11 @@ export class YtDlpService {
     args: string[],
     useCookie = false,
     accessMode: YoutubeAccessMode = this.preferredAccessMode(),
+    proxyUrl?: string,
   ): string[] {
     const finalArgs = injectYtDlpNetworkArgs(
       [...args],
-      this.getProxyUrl,
+      proxyUrl,
       useCookie ? this.getCookieArg : undefined,
     );
     finalArgs.unshift(...getYtDlpRuntimeArgs(this.youtubeRuntimeConfig(), accessMode));
@@ -457,7 +502,7 @@ export class YtDlpService {
    * 格式清洗：
    * - 剔除 storyboard（缩略图拼图，不是媒体流）
    * - 剔除无 format_id 的脏数据
-   * - 按高度降序排列，纯音频排在末尾
+   * - 按画质短边降序排列，纯音频排在末尾
    */
   private mapFormats(rawFormats: RawFormat[]): VideoFormat[] {
     return rawFormats
@@ -486,8 +531,8 @@ export class YtDlpService {
       })
       .sort((a, b) => {
         // 视频格式按分辨率降序，音频格式沉底
-        const ah = a.hasVideo ? parseInt(a.resolution?.split('x')[1] ?? '0', 10) : -1;
-        const bh = b.hasVideo ? parseInt(b.resolution?.split('x')[1] ?? '0', 10) : -1;
+        const ah = a.hasVideo ? (parseInt(a.qualityLabel, 10) || 0) : -1;
+        const bh = b.hasVideo ? (parseInt(b.qualityLabel, 10) || 0) : -1;
         return bh - ah;
       });
   }
@@ -521,6 +566,7 @@ export class YtDlpService {
 
 function shouldRetryResolveWithCookie(error: unknown): boolean {
   if (!(error instanceof AppError)) return false;
+  if ((error.details as { proxyUnavailable?: boolean } | undefined)?.proxyUnavailable) return false;
   return error.code !== 'YT_DLP_MISSING' && error.code !== 'TIMEOUT';
 }
 
@@ -539,6 +585,10 @@ function formatUploadDate(raw: string): string {
 /** 生成画质标签：1080p60 / 720p / audio only */
 function buildQualityLabel(f: RawFormat, hasVideo: boolean): string {
   if (!hasVideo) return 'audio only';
-  const base = f.height ? `${f.height}p` : (f.format_note ?? 'unknown');
+  const dimensions = /^(\d+)x(\d+)$/i.exec(f.resolution ?? '');
+  const width = f.width ?? (dimensions?.[1] ? Number(dimensions[1]) : undefined);
+  const height = f.height ?? (dimensions?.[2] ? Number(dimensions[2]) : undefined);
+  const shortEdge = width && height ? Math.min(width, height) : height;
+  const base = shortEdge ? `${shortEdge}p` : (f.format_note ?? 'unknown');
   return f.fps && f.fps > 30 ? `${base}${Math.round(f.fps)}` : base;
 }

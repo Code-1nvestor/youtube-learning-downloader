@@ -25,6 +25,8 @@ export interface RunProcessOptions {
   maxOutputBytes?: number;
   /** 子进程工作目录 */
   cwd?: string;
+  /** 显式子进程环境；未传入时保留旧的环境继承行为。 */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ProcessResult {
@@ -79,12 +81,13 @@ export async function runProcess(
   args: string[],
   options: RunProcessOptions = {},
 ): Promise<ProcessResult> {
-  const { timeoutMs = 60_000, maxOutputBytes = 64 * 1024 * 1024, cwd } = options;
+  const { timeoutMs = 60_000, maxOutputBytes = 64 * 1024 * 1024, cwd, env } = options;
   const startedAt = Date.now();
 
   return new Promise<ProcessResult>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
+      env,
       // 不使用 shell：避免参数被二次解析导致注入风险
       shell: false,
       windowsHide: true,
@@ -179,12 +182,13 @@ export async function runProcessStreaming(
   args: string[],
   options: StreamingProcessOptions = {},
 ): Promise<ProcessResult> {
-  const { onStdoutLine, onStderrLine, signal, maxOutputBytes = 64 * 1024 * 1024, cwd } = options;
+  const { onStdoutLine, onStderrLine, signal, maxOutputBytes = 64 * 1024 * 1024, cwd, env } = options;
   const startedAt = Date.now();
 
   return new Promise<ProcessResult>((resolve, reject) => {
     const child: ChildProcess = spawn(command, args, {
       cwd,
+      env,
       shell: false,
       windowsHide: true,
     });

@@ -7,6 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { createApp } from '../server/app.ts';
 import type { AppConfig } from '../server/config.ts';
+import { ProxyService } from '../server/services/proxy.service.ts';
+import type { ProfileProbe } from '../server/core/proxy-probe.ts';
+import type { NetworkProxyStatus } from '../server/types/runtime.ts';
 import type { YtDlpService } from '../server/core/yt-dlp.service.ts';
 import { initDatabase, type DbContext } from '../server/db/database.ts';
 import { taskToRow } from '../server/db/task-serializer.ts';
@@ -22,6 +25,7 @@ import { SubtitleService } from '../server/services/subtitle.service.ts';
 import { ToolUpdateService } from '../server/services/tool-update.service.ts';
 import type { DownloadTask, ProgressInfo } from '../server/types/download.ts';
 import type { ResolveResult } from '../server/types/video.ts';
+import type { RuntimeStatus } from '../server/types/runtime.ts';
 
 const fakeResolveResult: ResolveResult = {
   kind: 'video',
@@ -43,7 +47,13 @@ interface Harness {
   queue: QueueService;
 }
 
-async function createHarness(tempDir: string, databasePath: string): Promise<Harness> {
+async function createHarness(
+  tempDir: string,
+  databasePath: string,
+  runtimeStatus?: RuntimeStatus | (() => RuntimeStatus),
+  probe: ProfileProbe = async (profile) => ({ profileId: profile.id, profileName: profile.name,
+    url: profile.url, tcp: profile.url ? 'passed' : 'skipped', exit: 'passed', elapsedMs: 1 }),
+): Promise<Harness> {
   const downloadPath = path.join(tempDir, 'downloads');
   const db = initDatabase(databasePath);
   const settings = new SettingsService({
@@ -96,7 +106,8 @@ async function createHarness(tempDir: string, databasePath: string): Promise<Har
     appDataPath: tempDir,
     resourcePath: tempDir,
   });
-  const connectivity = new ConnectivityService(fakeYtDlp, settings, cookie);
+  const proxyService = new ProxyService({ getSettings: () => settings.getSettings(), probe, log: () => {} });
+  const connectivity = new ConnectivityService(fakeYtDlp, settings, cookie, () => proxyService.getStatus());
   const backup = new BackupService({
     db,
     getSettings: () => settings.getSettings(),
@@ -115,6 +126,7 @@ async function createHarness(tempDir: string, databasePath: string): Promise<Har
     namingTemplate: 'integration/{title}.{ext}',
     proxyUrl: '',
     dbPath: databasePath,
+    proxyMode: 'direct',
     isDev: true,
     webDistPath: path.join(tempDir, 'missing-client'),
     appDataPath: tempDir,
@@ -130,13 +142,14 @@ async function createHarness(tempDir: string, databasePath: string): Promise<Har
     settings,
     toolUpdate,
     connectivity,
-    {
+    runtimeStatus ?? {
       ytDlp: { available: true, version: 'fake' },
       deno: { available: true, version: 'fake' },
       ffmpeg: { available: true, version: 'fake' },
     },
     backup,
     'test-desktop-token',
+    proxyService,
   );
   const server = await new Promise<Server>((resolve, reject) => {
     const candidate = app.listen(0, '127.0.0.1', () => resolve(candidate));
@@ -156,6 +169,55 @@ async function createHarness(tempDir: string, databasePath: string): Promise<Har
     },
   };
 }
+
+test('settings API selects three proxy modes and refreshes auto profiles without overwriting the manual selection', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'yld-proxy-api-'));
+  let harness: Harness | undefined;
+  let server = '127.0.0.1:10808';
+  try {
+    harness = await createHarness(tempDir, path.join(tempDir, 'app.db'), undefined,
+      async (profile) => ({ profileId: profile.id, profileName: profile.name, url: profile.url,
+        tcp: profile.url ? (profile.url.endsWith(server) ? 'passed' : 'failed') : 'skipped',
+        exit: !profile.url || profile.url.endsWith(server) ? 'passed' : 'skipped', elapsedMs: 1 }));
+    const update = (body: Record<string, string>) => apiRequest(harness!.baseUrl, '/api/settings', { method: 'PUT', body: JSON.stringify(body) });
+    await update({ proxyMode: 'manual', proxyUrl: 'http://saved:8080' });
+    assert.equal((await apiRequest<NetworkProxyStatus>(harness.baseUrl, '/api/settings/proxy-status')).url, 'http://saved:8080');
+    await update({ proxyMode: 'auto' });
+    assert.equal((await apiRequest<NetworkProxyStatus>(harness.baseUrl, '/api/settings/proxy-status')).url, 'http://127.0.0.1:10808');
+    server = '127.0.0.1:7890';
+    assert.equal((await apiRequest<NetworkProxyStatus>(harness.baseUrl, '/api/settings/proxy-status?refresh=1')).url, 'http://127.0.0.1:7890');
+    const saved = await apiRequest<{ proxyUrl: string; proxyMode: string }>(harness.baseUrl, '/api/settings');
+    assert.equal(saved.proxyMode, 'auto');
+    assert.equal(saved.proxyUrl, 'http://saved:8080');
+    await update({ proxyMode: 'direct' });
+    const direct = await apiRequest<NetworkProxyStatus>(harness.baseUrl, '/api/settings/proxy-status');
+    assert.equal(direct.mode, 'direct');
+    assert.equal(direct.url, '');
+    assert.equal(direct.available, true);
+  } finally {
+    await harness?.close();
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('settings API reports unavailable profiles without falling back to direct', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'yld-proxy-api-pac-'));
+  let harness: Harness | undefined;
+  try {
+    harness = await createHarness(tempDir, path.join(tempDir, 'app.db'), undefined,
+      async (profile) => ({ profileId: profile.id, profileName: profile.name, url: profile.url,
+        tcp: 'failed', exit: 'skipped', reason: '端口无监听；出口不可达', elapsedMs: 1 }));
+    await apiRequest(harness.baseUrl, '/api/settings', { method: 'PUT', body: JSON.stringify({ proxyMode: 'auto', proxyUrl: 'http://saved:7890' }) });
+    const status = await apiRequest<NetworkProxyStatus>(harness.baseUrl, '/api/settings/proxy-status');
+    assert.equal(status.available, false);
+    assert.equal(status.url, '');
+    assert.match(status.message ?? '', /所有代理档位均不可用/);
+    assert.ok(status.checks?.every(check => check.url !== ''));
+  } finally {
+    await harness?.close();
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
 
 async function apiRequest<T>(baseUrl: string, route: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${baseUrl}${route}`, {
@@ -186,6 +248,31 @@ async function waitForTask(
   }
   throw new Error(`Task ${taskId} did not reach ${expectedStatus}`);
 }
+
+test('health reads current provider status after it stops or recovers', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'yld-app-health-'));
+  let harness: Harness | undefined;
+  let provider = { available: true, version: '1.3.2', message: 'ready' };
+  try {
+    harness = await createHarness(tempDir, path.join(tempDir, 'app.db'), () => ({
+      ytDlp: { available: true },
+      deno: { available: true },
+      ffmpeg: { available: true },
+      poTokenProvider: { ...provider },
+    }));
+    const readProvider = async () => (await apiRequest<{ runtime: RuntimeStatus }>(
+      harness!.baseUrl, '/api/health',
+    )).runtime.poTokenProvider;
+    assert.equal((await readProvider())?.available, true);
+    provider = { ...provider, available: false, message: 'Provider exited' };
+    assert.deepEqual(await readProvider(), provider);
+    provider = { ...provider, available: true, message: 'ready again' };
+    assert.deepEqual(await readProvider(), provider);
+  } finally {
+    await harness?.close();
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
 
 test('managed YouTube login Cookie can only be saved by the desktop main process', async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'yld-app-auth-'));

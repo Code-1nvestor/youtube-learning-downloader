@@ -1,0 +1,95 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { writeSensitiveTextFileSync } from '../../server/core/sensitive-file.ts';
+
+const require = createRequire(import.meta.url);
+const { redactDiagnosticText } = require('../../desktop/diagnostics.cjs');
+const resourceRoot = '<APP_ROOT>/resources';
+const videoUrl = '<MEDIA_URL>';
+const appData = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const originalDirectory = path.join(appData, '.cookies');
+const metadata = JSON.parse(fs.readFileSync(path.join(originalDirectory, 'config.json'), 'utf8'));
+const cookieName = { managed: 'youtube-auth.txt', snapshot: 'chrome-snapshot.txt', file: 'cookies.txt' }[metadata.source];
+if (!cookieName) throw new Error('No saved Cookie file is configured.');
+const originalCookie = path.join(originalDirectory, cookieName);
+const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-private-parse-'));
+const temporaryCookie = path.join(temporaryDirectory, 'cookies.txt');
+const originalHash = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(originalCookie)).digest('hex');
+const results = [];
+
+function sanitize(text) {
+  return redactDiagnosticText(text, [
+    { value: temporaryDirectory, label: '<PRIVATE_TEMP>' },
+    { value: appData, label: '<APP_DATA>' },
+  ]).replace(/https?:\/\/\S+/g, '<URL>')
+    .replace(/((?:visitor_data|visitorData|content_binding|po_token)\s*[=:]\s*)\S+/gi, '$1<REDACTED>');
+}
+
+async function probe(label, binary, authenticated, extra = []) {
+  const args = ['--ignore-config', '--no-cache-dir', '--encoding', 'utf-8', '--verbose',
+    '--sleep-requests', '1', '--dump-json', '--no-playlist', '--no-warnings',
+    '--js-runtimes', `deno:${resourceRoot}/bin/deno.exe`, '--remote-components', 'ejs:npm',
+    '--plugin-dirs', `${resourceRoot}/components/bgutil/versions/1.3.2`,
+    '--extractor-args', 'youtube:player_client=mweb',
+    '--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416',
+    '--proxy', 'http://127.0.0.1:10808', ...extra,
+    ...(authenticated ? ['--cookies', temporaryCookie] : []), videoUrl];
+  const started = Date.now();
+  console.log(`TEST ${label}`);
+  const child = spawn(binary, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  console.log(`DIAGNOSTIC_PID ${child.pid}`);
+  let stdout = '', stderr = '', timedOut = false;
+  const timeline = [];
+  const timer = setTimeout(() => {
+    timedOut = true;
+    console.log(`${label} LIMIT 60000ms`);
+    const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', () => child.kill());
+  }, 60_000);
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => {
+    stderr += chunk;
+    for (const line of String(chunk).split(/\r?\n/)) {
+      if (line.includes('Command-line config:')) continue;
+      if (!/Downloading|Generating|ERROR:|WARNING:|Fetching|challenge|playability|Token|Sleeping|formats|Error reaching|version stable|jsc|Executing/.test(line)) continue;
+      const safe = sanitize(`${Date.now() - started}ms: ${line}`);
+      timeline.push(safe);
+      console.log(`${label} ${safe}`);
+    }
+  });
+  await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', code => {
+      clearTimeout(timer);
+      const result = { label, authenticated, code, timedOut, elapsedMs: Date.now() - started, timeline, stderr: sanitize(stderr) };
+      try {
+        const data = JSON.parse(stdout.trim());
+        result.video = { id: data.id, title: data.title, formats: data.formats?.length,
+          maxHeight: Math.max(...(data.formats ?? []).map(format => format.height ?? 0)),
+          formatIds: (data.formats ?? []).filter(format => format.height).map(format => ({ id: format.format_id, height: format.height, width: format.width })) };
+      } catch { /* Failed runs have no metadata JSON. */ }
+      results.push(result);
+      console.log(JSON.stringify({ ...result, timeline: undefined, stderr: undefined }));
+      resolve();
+    });
+  });
+}
+
+try {
+  const protection = writeSensitiveTextFileSync(temporaryCookie, fs.readFileSync(originalCookie, 'utf8'), { onWarning: message => console.log(sanitize(message)) });
+  if (!protection.protected) throw new Error('Temporary Cookie permissions were not secured; aborting.');
+  console.log('PRIVATE_COOKIE_COPY_PROTECTED');
+  if (!process.argv.includes('--cookie-only')) {
+    await probe('installed-anonymous', `${resourceRoot}/bin/yt-dlp.exe`, false);
+  }
+  await probe('installed-saved-cookie', `${resourceRoot}/bin/yt-dlp.exe`, true);
+} finally {
+  fs.rmSync(temporaryCookie, { force: true });
+  fs.rmdirSync(temporaryDirectory);
+  const currentHash = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(originalCookie)).digest('hex');
+  console.log(JSON.stringify({ privateCookieCopyRemoved: true, originalCookieUnchanged: currentHash === originalHash }));
+  fs.writeFileSync(new URL('./RESULTS.json', import.meta.url), JSON.stringify(results, null, 2));
+}

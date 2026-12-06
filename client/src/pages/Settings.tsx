@@ -15,6 +15,9 @@ import {
   type CookieStatus,
   type ConnectivityStatus,
   type HealthStatus,
+  type NetworkProxyMode,
+  type NetworkProxyStatus,
+  type ProxyProfile,
   type YtDlpUpdateStatus,
 } from '../api';
 import { useStore } from '../store';
@@ -419,36 +422,129 @@ function AboutSection() {
 
 function NetworkSettingsSection() {
   const { notify, openSettings } = useStore();
-  const [proxyUrl, setProxyUrl] = useState('');
+  const [proxyMode, setProxyMode] = useState<NetworkProxyMode>('auto');
+  const [proxyProfiles, setProxyProfiles] = useState<ProxyProfile[]>([]);
+  const [selectedProxyProfileId, setSelectedProxyProfileId] = useState('');
+  const [savedConfiguration, setSavedConfiguration] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConnectivityStatus | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<NetworkProxyStatus | null>(null);
+  const [proxyStatusError, setProxyStatusError] = useState<string | null>(null);
+  const [refreshingProxyStatus, setRefreshingProxyStatus] = useState(false);
+
+  const refreshProxyStatus = async (force = false) => {
+    setRefreshingProxyStatus(true);
+    setProxyStatusError(null);
+    try {
+      setProxyStatus(await api.getProxyStatus(force));
+    } catch (error) {
+      setProxyStatus(null);
+      setProxyStatusError(error instanceof ApiError ? error.message : '读取当前代理状态失败');
+    } finally {
+      setRefreshingProxyStatus(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
     api.getSettings()
       .then((settings) => {
-        if (!cancelled) setProxyUrl(settings.proxyUrl);
+        if (cancelled) return;
+        setProxyMode(settings.proxyMode);
+        setProxyProfiles(settings.proxyProfiles);
+        setSelectedProxyProfileId(settings.selectedProxyProfileId);
+        setSavedConfiguration(JSON.stringify([settings.proxyMode, settings.proxyProfiles, settings.selectedProxyProfileId]));
+        setLoaded(true);
       })
       .catch((error) => {
         if (!cancelled) notify(error instanceof ApiError ? error.message : '读取网络设置失败');
+      });
+    setRefreshingProxyStatus(true);
+    api.getProxyStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setProxyStatus(status);
+          setProxyStatusError(null);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setProxyStatus(null);
+          setProxyStatusError(error instanceof ApiError ? error.message : '读取当前代理状态失败');
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoaded(true);
+        if (!cancelled) setRefreshingProxyStatus(false);
       });
     return () => {
       cancelled = true;
     };
   }, [notify]);
 
+  const editableProfiles = proxyProfiles.filter((profile) => profile.id !== 'direct');
+  const selectedProfile = editableProfiles.find((profile) => profile.id === selectedProxyProfileId);
+  const unsaved = loaded && JSON.stringify([proxyMode, proxyProfiles, selectedProxyProfileId]) !== savedConfiguration;
+  const invalidProfiles = editableProfiles.some((profile) => !profile.name.trim() || !profile.url.trim());
+  const invalidSelection = proxyMode === 'manual' && !selectedProfile?.url.trim();
+  const busy = saving || testing || refreshingProxyStatus;
+
+  const changeMode = (mode: NetworkProxyMode) => {
+    setProxyMode(mode);
+    if (mode === 'direct') setSelectedProxyProfileId('direct');
+    if (mode === 'manual' && !selectedProfile) {
+      setSelectedProxyProfileId(editableProfiles[0]?.id ?? '');
+    }
+  };
+
+  const updateProfile = (id: string, values: Partial<Pick<ProxyProfile, 'name' | 'url'>>) => {
+    setProxyProfiles((profiles) => profiles.map((profile) => profile.id === id ? { ...profile, ...values } : profile));
+  };
+
+  const addProfile = () => {
+    const profile = { id: crypto.randomUUID(), name: `代理 ${editableProfiles.length + 1}`, url: '' };
+    setProxyProfiles([...editableProfiles, profile, { id: 'direct', name: '直连', url: '' }]);
+    if (proxyMode === 'manual' && !selectedProfile) setSelectedProxyProfileId(profile.id);
+  };
+
+  const removeProfile = (id: string) => {
+    const remaining = proxyProfiles.filter((profile) => profile.id !== id);
+    setProxyProfiles(remaining);
+    if (selectedProxyProfileId === id) {
+      setSelectedProxyProfileId(remaining.find((profile) => profile.id !== 'direct')?.id ?? 'direct');
+    }
+  };
+
+  const moveProfile = (index: number, direction: -1 | 1) => {
+    const reordered = [...editableProfiles];
+    const current = reordered[index];
+    const neighbor = reordered[index + direction];
+    if (!current || !neighbor) return;
+    reordered[index] = neighbor;
+    reordered[index + direction] = current;
+    setProxyProfiles([...reordered, { id: 'direct', name: '直连', url: '' }]);
+  };
+
   const save = async () => {
+    if (invalidProfiles || invalidSelection) {
+      notify('请为每个代理档位填写名称和地址，并为手动模式选择一个代理档位');
+      return;
+    }
     setSaving(true);
     try {
-      const settings = await api.updateSettings({ proxyUrl: proxyUrl.trim() });
-      setProxyUrl(settings.proxyUrl);
+      const settings = await api.updateSettings({
+        proxyMode,
+        proxyProfiles: proxyProfiles.map((profile) => ({ ...profile, name: profile.name.trim(), url: profile.url.trim() })),
+        selectedProxyProfileId,
+      });
+      setProxyMode(settings.proxyMode);
+      setProxyProfiles(settings.proxyProfiles);
+      setSelectedProxyProfileId(settings.selectedProxyProfileId);
+      setSavedConfiguration(JSON.stringify([settings.proxyMode, settings.proxyProfiles, settings.selectedProxyProfileId]));
       setResult(null);
-      notify(settings.proxyUrl ? '代理设置已保存，将用于后续请求' : '已切换为直连');
+      await refreshProxyStatus();
+      notify(`网络设置已保存：${proxyModeLabel(settings.proxyMode)}，将用于后续请求`);
     } catch (error) {
       notify(error instanceof ApiError ? error.message : '代理设置保存失败');
     } finally {
@@ -461,6 +557,7 @@ function NetworkSettingsSection() {
     setResult(null);
     try {
       setResult(await api.testConnectivity());
+      await refreshProxyStatus();
     } catch (error) {
       notify(error instanceof ApiError ? error.message : '连接测试失败');
     } finally {
@@ -468,44 +565,180 @@ function NetworkSettingsSection() {
     }
   };
 
+  const resultProxyMode = result?.proxyMode ?? (result?.proxyConfigured ? 'manual' : 'direct');
+  const resultProxySource = result?.proxySource ?? resultProxyMode;
+  const resultEffectiveProxyUrl = result?.effectiveProxyUrl
+    ?? (result?.proxyConfigured ? selectedProfile?.url ?? '' : '');
+  const resultProxyLabel = result?.proxyMessage
+    ? result.proxyMessage
+    : resultEffectiveProxyUrl
+      ? resultEffectiveProxyUrl
+      : '直连';
+
   return (
     <section id="settings-network" className="scroll-mt-20 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5">
       <h2 className="text-base font-medium text-gray-800 dark:text-gray-100 mb-1">网络与连接测试</h2>
       <p className="text-xs text-gray-400 dark:text-gray-500 mb-4">
-        代理只提供给 yt-dlp；留空表示直连。保存后用于新请求，不会中断正在下载的任务。
+        保存常用代理档位，自动选择当前能访问 YouTube 的代理。设置用于新请求，正在运行的下载不会迁移连接。
       </p>
 
-      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-        代理地址（可选）
-      </label>
-      <div className="flex flex-col sm:flex-row gap-2">
-        <input
-          value={proxyUrl}
-          onChange={(event) => setProxyUrl(event.target.value)}
-          placeholder="例如：http://127.0.0.1:7890"
-          spellCheck={false}
-          className="min-w-0 flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary-500"
-        />
+      <div className="mb-4">
+        <p className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">代理模式</p>
+        <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="代理模式">
+          {([
+            ['auto', '自动探测', '按档位顺序选择可用代理'],
+            ['manual', '手动指定', '固定使用所选档位，不预探测'],
+            ['direct', '直连', '使用内置直连档位'],
+          ] as const).map(([value, label, description]) => (
+            <label
+              key={value}
+              className={`cursor-pointer rounded-lg border px-3 py-2 ${
+                proxyMode === value
+                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/30'
+                  : 'border-gray-200 dark:border-gray-700'
+              }`}
+            >
+              <span className="flex items-start gap-2">
+                <input
+                  type="radio"
+                  name="proxy-mode"
+                  value={value}
+                  checked={proxyMode === value}
+                  onChange={() => changeMode(value)}
+                  disabled={!loaded || busy}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block text-sm text-gray-700 dark:text-gray-200">{label}</span>
+                  <span className="block mt-0.5 text-xs text-gray-400 dark:text-gray-500">{description}</span>
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="mb-4 space-y-2" data-testid="proxy-profiles">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium text-gray-700 dark:text-gray-300">代理档位（从上到下依次尝试）</p>
+          <button type="button" onClick={addProfile} disabled={!loaded || busy}
+            className="px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs disabled:opacity-40">
+            新增档位
+          </button>
+        </div>
+        {editableProfiles.map((profile, index) => (
+          <div key={profile.id} className="rounded-lg border border-gray-200 dark:border-gray-700 p-3">
+            <div className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)]">
+              <label className="text-xs text-gray-500 dark:text-gray-400">
+                档位 {index + 1} 名称
+                <input aria-label={`档位 ${index + 1} 名称`} value={profile.name} disabled={busy}
+                  onChange={(event) => updateProfile(profile.id, { name: event.target.value })}
+                  placeholder="例如：Clash"
+                  className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 rounded-lg text-sm text-gray-800 dark:text-gray-100" />
+              </label>
+              <label className="text-xs text-gray-500 dark:text-gray-400">
+                代理地址
+                <input aria-label={`档位 ${index + 1} 代理地址`} value={profile.url} disabled={busy}
+                  onChange={(event) => updateProfile(profile.id, { url: event.target.value })}
+                  placeholder="例如：http://127.0.0.1:7890" spellCheck={false}
+                  className="mt-1 w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 rounded-lg text-sm font-mono text-gray-800 dark:text-gray-100" />
+              </label>
+            </div>
+            <div className="mt-2 flex justify-end gap-3 text-xs">
+              <button type="button" aria-label={`上移档位 ${index + 1}`} onClick={() => moveProfile(index, -1)} disabled={busy || index === 0} className="disabled:opacity-40">上移</button>
+              <button type="button" aria-label={`下移档位 ${index + 1}`} onClick={() => moveProfile(index, 1)} disabled={busy || index === editableProfiles.length - 1} className="disabled:opacity-40">下移</button>
+              <button type="button" aria-label={`删除档位 ${index + 1}`} onClick={() => removeProfile(profile.id)} disabled={busy} className="text-red-600 dark:text-red-400 disabled:opacity-40">删除</button>
+            </div>
+          </div>
+        ))}
+        {loaded && editableProfiles.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">尚未配置代理档位。自动模式会明确报错，请新增代理或选择直连。</p>}
+        <div className="rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
+          内置档位：直连 · 无代理地址 · 选择上方「直连」使用，不参与自动代理候选，不能编辑或删除。
+        </div>
+      </div>
+
+      {proxyMode === 'manual' && (
+        <label className="mb-4 block text-sm text-gray-700 dark:text-gray-300">
+          手动使用的档位
+          <select aria-label="手动使用的档位" value={selectedProfile?.id ?? ''} disabled={!loaded || busy}
+            onChange={(event) => setSelectedProxyProfileId(event.target.value)}
+            className="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 rounded-lg text-sm">
+            <option value="" disabled>请选择代理档位</option>
+            {editableProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name || '未命名'} · {profile.url || '未填写地址'}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+        支持 http、https、socks5、socks5h，不接受包含账号或密码的地址。自动模式的探测结果缓存 60 秒；所有代理不可用时会明确报错，不会自动改为直连。
+      </p>
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!loaded || saving || testing}
+          disabled={!loaded || busy || invalidProfiles || invalidSelection}
           className="px-4 py-2 border border-primary-300 text-primary-700 dark:text-primary-300 rounded-lg text-sm hover:bg-primary-50 dark:hover:bg-primary-950/40 disabled:opacity-40"
         >
-          {saving ? '保存中…' : '保存代理'}
+          {saving ? '保存中…' : '保存网络设置'}
         </button>
         <button
           type="button"
           onClick={() => void testConnection()}
-          disabled={!loaded || saving || testing}
+          disabled={!loaded || busy || unsaved}
           className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm hover:bg-primary-700 disabled:opacity-40"
         >
           {testing ? '测试中…' : '测试 YouTube 连接'}
         </button>
       </div>
-      <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-        支持 http、https、socks5、socks5h。出于安全考虑，不接受包含账号或密码的地址。
-      </p>
+      {unsaved && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">有未保存的修改。先保存，再探测或测试连接；下方状态对应已保存的配置。</p>}
+      {(invalidProfiles || invalidSelection) && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">代理档位的名称和地址不能为空；手动模式还需要选择代理档位。</p>
+      )}
+
+      <div data-testid="network-proxy-status" className="mt-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium text-gray-700 dark:text-gray-200">当前有效代理状态</p>
+          <button
+            type="button"
+            onClick={() => void refreshProxyStatus(true)}
+            disabled={!loaded || busy || unsaved}
+            className="px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-md text-xs text-gray-700 dark:text-gray-200 hover:bg-white dark:hover:bg-gray-800 disabled:opacity-40"
+          >
+            {refreshingProxyStatus ? '读取中…' : proxyMode === 'manual' ? '刷新指定档位' : '立即重新探测'}
+          </button>
+        </div>
+        {proxyStatus && (
+          <>
+            <p className={`mt-2 text-sm break-all ${proxyStatus.available ? 'text-gray-700 dark:text-gray-200' : 'text-amber-700 dark:text-amber-300'}`}>
+              {proxyStatus.available
+                ? `${proxyStatus.profileName ?? (proxyStatus.mode === 'direct' ? '直连' : '当前档位')} · ${proxyStatus.url || '不使用代理'}`
+                : proxyStatus.message ?? '当前代理不可用'}
+            </p>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              模式：{proxyModeLabel(proxyStatus.mode)} · 最近探测：{proxyStatus.testedAt ? new Date(proxyStatus.testedAt).toLocaleString() : '尚未探测'}
+              {proxyStatus.cached ? ' · 缓存结果（最长 60 秒）' : ''}
+            </p>
+            {proxyStatus.mode === 'manual' && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">手动模式不进行预探测。当前显示指定档位，是否可访问以实际请求或「测试 YouTube 连接」为准。</p>}
+            {proxyStatus.available && proxyStatus.message && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{proxyStatus.message}</p>}
+            {proxyStatus.checks && proxyStatus.checks.length > 0 && (
+              <ul className="mt-3 space-y-2 text-xs text-gray-600 dark:text-gray-300" aria-label="最近代理探测明细">
+                {proxyStatus.checks.map((check) => (
+                  <li key={check.profileId} className="border-t border-gray-200 dark:border-gray-700 pt-2 break-all">
+                    <p>{check.profileName} · {check.url || '直连'}</p>
+                    <p>端口连接：{proxyCheckLabel(check.tcp)} · YouTube 出口：{proxyCheckLabel(check.exit)}</p>
+                    {check.reason && <p className="mt-1 text-amber-700 dark:text-amber-300">{check.reason}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        {!proxyStatus && proxyStatusError && (
+          <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">{proxyStatusError}</p>
+        )}
+        {!proxyStatus && !proxyStatusError && (
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">正在读取当前代理状态…</p>
+        )}
+      </div>
 
       {result && (
         <div className={`mt-4 rounded-lg border p-4 ${
@@ -523,8 +756,9 @@ function NetworkSettingsSection() {
           {result.videoTitle && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">测试视频：{result.videoTitle}</p>}
           {result.recommendation && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">建议：{result.recommendation}</p>}
           <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-            当前方式：{result.proxyConfigured ? '已配置代理' : '直连'} · Cookie：{result.cookieConfigured ? '已配置' : '未配置'}
+            实际模式：{proxyModeLabel(resultProxyMode)} · 来源：{proxyModeLabel(resultProxySource)} · Cookie：{result.cookieConfigured ? '已配置' : '未配置'}
           </p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">有效代理：{resultProxyLabel}</p>
           {(result.code === 'RATE_LIMITED' || result.code === 'COOKIE_ERROR') && (
             <button
               type="button"
@@ -547,6 +781,19 @@ function NetworkSettingsSection() {
       )}
     </section>
   );
+}
+
+function proxyModeLabel(mode: NetworkProxyMode | undefined): string {
+  switch (mode) {
+    case 'auto': return '自动探测';
+    case 'manual': return '手动指定';
+    case 'direct': return '直连';
+    default: return '未知';
+  }
+}
+
+function proxyCheckLabel(status: 'passed' | 'failed' | 'skipped'): string {
+  return status === 'passed' ? '通过' : status === 'failed' ? '失败' : '未执行';
 }
 
 function DownloadSettingsSection() {
@@ -1029,7 +1276,7 @@ function RuntimeSection({ health }: { health: HealthStatus | null }) {
               </span>
             </div>
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-2 break-all">
-              {status?.version ?? status?.message ?? '正在读取状态…'}
+              {(status?.available ? status.version ?? status.message : status?.message ?? status?.version) ?? '正在读取状态…'}
             </p>
           </div>
         ))}

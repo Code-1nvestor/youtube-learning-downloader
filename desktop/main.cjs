@@ -21,6 +21,7 @@ const { createDataBackupActions } = require('./data-backup.cjs');
 const { createAppRestarter } = require('./app-restart.cjs');
 const { createWindowVisibilityController } = require('./window-lifecycle.cjs');
 const { createYouTubeAuthController } = require('./youtube-auth.cjs');
+const { installTextContextMenu } = require('./context-menu.cjs');
 
 let mainWindow = null;
 let backendProcess = null;
@@ -100,7 +101,8 @@ function getAvailablePort(preferredPort = PREFERRED_PORT) {
   });
 }
 
-function waitForHealth(url, timeoutMs = 20_000) {
+// Allow the provider's 60-second cold start, three 10-second tool checks and startup overhead.
+function waitForHealth(url, timeoutMs = 120_000) {
   const startedAt = Date.now();
 
   return new Promise((resolve, reject) => {
@@ -240,6 +242,7 @@ function createWindow(url) {
     },
   });
   mainWindow = window;
+  installTextContextMenu(window, Menu);
 
   quitGuard = createCloseGuard({
     loadQueueStatus: () => loadLocalApiData('/api/queue'),

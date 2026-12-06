@@ -1,0 +1,104 @@
+import http from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const SESSION_MANAGER_PATH =
+  '<APP_ROOT>/resources/components/bgutil/versions/1.3.2/server/build/session_manager.js';
+const FAILURE_MESSAGE = 'Provider operation failed';
+
+// Dependency logs may contain request details. Keep this diagnostic process quiet.
+console.log = console.info = console.debug = console.warn = () => {};
+console.error = () => process.stderr.write(`${FAILURE_MESSAGE}\n`);
+
+function sendJson(response, status, value) {
+  if (response.destroyed || response.writableEnded) return;
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(value));
+}
+
+function fail(response) {
+  process.stderr.write(`${FAILURE_MESSAGE}\n`);
+  sendJson(response, 500, { error: FAILURE_MESSAGE });
+}
+
+async function main() {
+  const { SessionManager } = await import(pathToFileURL(SESSION_MANAGER_PATH).href);
+  const sessionManager = new SessionManager(false);
+  sessionManager.logger.warn = sessionManager.logger.error = () => {};
+
+  const server = http.createServer(async (request, response) => {
+    try {
+      const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+      if (request.method === 'GET' && pathname === '/ping') {
+        sendJson(response, 200, { server_uptime: process.uptime(), version: '1.3.2' });
+        return;
+      }
+      if (request.method !== 'POST' || pathname !== '/get_pot') {
+        sendJson(response, 404, { error: 'Not found' });
+        return;
+      }
+
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of request) {
+        bytes += chunk.length;
+        if (bytes > MAX_BODY_BYTES) {
+          sendJson(response, 413, { error: 'Request body too large' });
+          request.resume();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        throw new Error(FAILURE_MESSAGE);
+      }
+      const result = await sessionManager.generatePoToken(
+        body.content_binding,
+        body.proxy,
+        body.bypass_cache || false,
+        body.source_address,
+        body.disable_tls_verification || false,
+        body.challenge,
+        body.innertube_context,
+      );
+      sendJson(response, 200, result);
+    } catch {
+      fail(response);
+    }
+  });
+
+  server.on('error', () => {
+    process.stderr.write(`${FAILURE_MESSAGE}\n`);
+    process.exit(1);
+  });
+  server.listen(0, '127.0.0.1', () => {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      process.stderr.write(`${FAILURE_MESSAGE}\n`);
+      process.exit(1);
+    }
+    process.stdout.write(`READY_BASE_URL=http://127.0.0.1:${address.port}\n`);
+  });
+
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      server.closeAllConnections();
+      server.close(() => process.exit(0));
+    });
+  }
+}
+
+process.on('uncaughtException', () => {
+  process.stderr.write(`${FAILURE_MESSAGE}\n`);
+  process.exit(1);
+});
+process.on('unhandledRejection', () => {
+  process.stderr.write(`${FAILURE_MESSAGE}\n`);
+  process.exit(1);
+});
+
+main().catch(() => {
+  process.stderr.write(`${FAILURE_MESSAGE}\n`);
+  process.exit(1);
+});

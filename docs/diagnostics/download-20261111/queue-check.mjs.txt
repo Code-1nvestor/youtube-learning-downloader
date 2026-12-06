@@ -1,0 +1,5 @@
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+const db = new DatabaseSync(path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop/data/app.db'), {readOnly:true});
+console.log(JSON.stringify(db.prepare('SELECT status, count(*) AS count FROM download_tasks GROUP BY status').all()));
+db.close();

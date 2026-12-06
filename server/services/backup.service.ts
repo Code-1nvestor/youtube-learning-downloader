@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { normalizeProxySettings } from '../core/proxy-settings.ts';
 import type { DbContext } from '../db/database.ts';
 import { rowToTask, taskToRow, type TaskRow } from '../db/task-serializer.ts';
 import type { DownloadStatus, DownloadTask, QueueStatus } from '../types/download.ts';
@@ -54,6 +55,7 @@ export class BackupService {
     const rows = db.db.prepare(
       'SELECT * FROM download_tasks ORDER BY created_at ASC',
     ).all() as unknown as TaskRow[];
+    const settings = this.getSettings();
 
     return {
       format: DATA_BACKUP_FORMAT,
@@ -62,7 +64,7 @@ export class BackupService {
       exportedAt: new Date().toISOString(),
       cookieIncluded: false,
       data: {
-        settings: { ...this.getSettings() },
+        settings: { ...settings, proxyProfiles: settings.proxyProfiles.map(profile => ({ ...profile })) },
         tasks: rows.map(rowToTask),
       },
     };
@@ -170,7 +172,10 @@ function validateBackupSettings(input: unknown): AppSettings {
     'maxConcurrent',
     'maxRetries',
     'namingTemplate',
+    'proxyMode',
     'proxyUrl',
+    'proxyProfiles',
+    'selectedProxyProfileId',
     'gentleMode',
     'gentleRateLimitMbps',
     'gentleCooldownSeconds',
@@ -200,11 +205,7 @@ function validateBackupSettings(input: unknown): AppSettings {
   if (!namingTemplate.includes('{title}') || !namingTemplate.includes('{ext}')) {
     throw new AppError('INVALID_PARAM', '备份中的命名规则缺少 {title} 或 {ext}');
   }
-  const proxyUrl = typeof settings.proxyUrl === 'string' ? settings.proxyUrl.trim() : '';
-  if (proxyUrl.length > 2_048) {
-    throw new AppError('INVALID_PARAM', '备份中的代理地址过长');
-  }
-  if (proxyUrl) validateBackupProxyUrl(proxyUrl);
+  const proxy = normalizeProxySettings(settings);
 
   const gentleMode = settings.gentleMode === undefined
     ? DEFAULT_GENTLE_SETTINGS.gentleMode
@@ -224,7 +225,7 @@ function validateBackupSettings(input: unknown): AppSettings {
     maxConcurrent,
     maxRetries,
     namingTemplate,
-    proxyUrl,
+    ...proxy,
     gentleMode,
     gentleRateLimitMbps,
     gentleCooldownSeconds,
@@ -364,24 +365,6 @@ function buildSafeRestoredOutputPath(restoreRoot: string, task: DownloadTask): s
     .slice(0, 120) || '恢复任务';
   const safeId = task.id.slice(0, 12);
   return path.join(path.resolve(restoreRoot), '已恢复任务', `${originalStem}-${safeId}.${task.container}`);
-}
-
-function validateBackupProxyUrl(proxyUrl: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(proxyUrl);
-  } catch {
-    throw new AppError('INVALID_PARAM', '备份中的代理地址格式不正确');
-  }
-  if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol)) {
-    throw new AppError('INVALID_PARAM', '备份中的代理协议不受支持');
-  }
-  if (!parsed.hostname || parsed.username || parsed.password) {
-    throw new AppError('INVALID_PARAM', '备份中的代理地址包含无效主机或登录凭据');
-  }
-  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-    throw new AppError('INVALID_PARAM', '备份中的代理地址不能包含路径、查询参数或锚点');
-  }
 }
 
 function requireRecord(input: unknown, field: string): Record<string, unknown> {

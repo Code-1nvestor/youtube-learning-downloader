@@ -1,0 +1,42 @@
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { createServer } from '../../client/node_modules/vite/dist/node/index.js';
+import { SettingsService } from '../../server/services/settings.service.ts';
+import { ProxyService } from '../../server/services/proxy.service.ts';
+import { createSettingsRouter } from '../../server/routes/settings.ts';
+
+const root = process.cwd();
+const output = path.join(root, '.diagnostics', 'proxy-auto-20261017');
+const settings = new SettingsService({ downloadPath: path.join(output, 'ui-downloads'),
+  maxConcurrent: 1, maxRetries: 1, namingTemplate: '{title}.{ext}', proxyMode: 'auto', proxyUrl: '' });
+const proxy = new ProxyService({ getSettings: () => settings.getSettings(), log: () => {},
+  probe: async profile => ({ profileId: profile.id, profileName: profile.name, url: profile.url,
+    tcp: profile.url ? (profile.url.endsWith(':7890') ? 'passed' : 'failed') : 'skipped',
+    exit: !profile.url || profile.url.endsWith(':7890') ? 'passed' : 'skipped',
+    ...(profile.url && !profile.url.endsWith(':7890') ? { reason: '端口无监听；出口不可达（模拟）' } : {}), elapsedMs: 5 }) });
+const app = express();
+app.use(express.json());
+app.use('/api/settings', createSettingsRouter(settings,
+  { updateOptions: () => {} } as never, { updateOutputRoot: () => {} } as never,
+  force => proxy.getStatus(force)));
+app.get('/api/health', (_req, res) => res.json({ success: true, data: { runtime: {
+  ytDlp: { available: true, version: 'UI fixture' }, deno: { available: true }, ffmpeg: { available: true } } } }));
+app.get('/api/auth/cookie', (_req, res) => res.json({ success: true, data: { configured: false, source: 'none' } }));
+app.get('/api/queue', (_req, res) => res.json({ success: true, data: { tasks: [], activeCount: 0, pendingCount: 0, maxConcurrent: 1 } }));
+app.get('/api/runtime/yt-dlp', (_req, res) => res.json({ success: true, data: { currentVersion: 'fixture', source: 'bundled', updateSupported: false, channel: 'nightly' } }));
+app.use('/api', (_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: '隔离界面验收仅开放网络设置' } }));
+app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(400).json({ success: false, error: { message: error.message } }));
+process.chdir(path.join(root, 'client'));
+const vite = await createServer({ root: path.join(root, 'client'), server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+app.use(vite.middlewares);
+app.get('*', async (req, res) => {
+  let html = await fs.readFile(path.join(root, 'client', 'index.html'), 'utf8');
+  html = html.replace('<body>', '<body><div style="background:#fef3c7;padding:8px;text-align:center">隔离验收：模拟网络，不是已安装软件</div>');
+  res.type('html').send(await vite.transformIndexHtml(req.originalUrl, html));
+});
+const server = app.listen(0, '127.0.0.1', () => {
+  const address = server.address();
+  if (address && typeof address !== 'string') console.log('UI_FIXTURE_URL=http://127.0.0.1:' + address.port);
+});
+process.on('SIGINT', () => { server.close(); void vite.close().then(() => process.exit(0)); });

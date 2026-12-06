@@ -2,7 +2,7 @@ import type { YtDlpService } from '../core/yt-dlp.service.ts';
 import type { CookieService } from './cookie.service.ts';
 import type { SettingsService } from './settings.service.ts';
 import { AppError, isAppError, type ErrorCode } from '../types/errors.ts';
-import type { ConnectivityStatus } from '../types/runtime.ts';
+import type { ConnectivityStatus, NetworkProxyStatus } from '../types/runtime.ts';
 import type { CookieStatus } from '../types/auth.ts';
 
 const OFFICIAL_TEST_VIDEO = 'https://www.youtube.com/watch?v=YE7VzlLtp-4';
@@ -14,6 +14,7 @@ export class ConnectivityService {
     private readonly ytDlpService: YtDlpService,
     private readonly settingsService: SettingsService,
     private readonly cookieService: CookieService,
+    private readonly getProxyStatus?: () => Promise<NetworkProxyStatus>,
   ) {}
 
   async testYouTube(): Promise<ConnectivityStatus> {
@@ -22,21 +23,29 @@ export class ConnectivityService {
     }
     this.running = true;
     const startedAt = Date.now();
+    const settings = this.settingsService.getSettings();
+    const mode = settings.proxyMode ?? (settings.proxyUrl ? 'manual' : 'direct');
+    let proxy: NetworkProxyStatus = {
+      mode, source: mode, url: mode === 'manual' ? settings.proxyUrl : '', available: mode !== 'auto',
+    };
     try {
+      if (this.getProxyStatus) proxy = await this.getProxyStatus();
+      if (!proxy.available) throw new AppError('NETWORK_ERROR', proxy.message ?? '代理不可用，请检查代理软件是否启动。');
       const cookieConfigured = this.cookieService.getStatus().configured;
       const result = await this.ytDlpService.resolve(
         OFFICIAL_TEST_VIDEO,
         cookieConfigured ? 'cookie' : 'anonymous',
+        this.getProxyStatus ? proxy.url : undefined,
       );
       this.cookieService.recordVerification(true);
-      return this.makeStatus(true, 'OK', '连接成功，可以解析 YouTube', startedAt, {
+      return this.makeStatus(true, 'OK', '连接成功，可以解析 YouTube', startedAt, proxy, {
         videoTitle: result.videos[0]?.title ?? result.title,
       });
     } catch (error) {
       if (!isAppError(error)) throw error;
       this.cookieService.recordVerification(false, error.code === 'COOKIE_ERROR' || error.code === 'RATE_LIMITED');
       const cookieStatus = this.cookieService.getStatus();
-      return this.makeStatus(false, error.code, error.message, startedAt, {
+      return this.makeStatus(false, error.code, error.message, startedAt, proxy, {
         recommendation: recommendationFor(error.code, cookieStatus),
       });
     } finally {
@@ -49,16 +58,20 @@ export class ConnectivityService {
     code: ConnectivityStatus['code'],
     message: string,
     startedAt: number,
+    proxy: NetworkProxyStatus,
     extra: Pick<ConnectivityStatus, 'recommendation' | 'videoTitle'>,
   ): ConnectivityStatus {
-    const settings = this.settingsService.getSettings();
     return {
       ok,
       code,
       message,
       testedAt: new Date().toISOString(),
       elapsedMs: Date.now() - startedAt,
-      proxyConfigured: settings.proxyUrl.length > 0,
+      proxyConfigured: proxy.available && proxy.url.length > 0,
+      proxyMode: proxy.mode,
+      proxySource: proxy.source,
+      effectiveProxyUrl: proxy.url,
+      ...(proxy.message ? { proxyMessage: proxy.message } : {}),
       cookieConfigured: this.cookieService.getStatus().configured,
       ...(extra.recommendation ? { recommendation: extra.recommendation } : {}),
       ...(extra.videoTitle ? { videoTitle: extra.videoTitle } : {}),

@@ -3,7 +3,18 @@ node_modules/
 
 # 构建产物
 dist/
-release/
+# 已发布的安装包、便携包和校验资料入库，展开目录留在本地。
+/release/**
+!/release/*.*.*/
+!/release/engines/
+!/release/**/*.exe
+!/release/**/*.exe.blockmap
+!/release/**/SHA256SUMS*.txt
+!/release/**/latest.yml
+/release-*-staging/
+/client/dev-dist/
+# 原始诊断可包含浏览器和登录数据，对外归档保存在 docs/diagnostics/。
+/.diagnostics/
 *.tsbuildinfo
 
 # 环境配置（含敏感信息，不入库）

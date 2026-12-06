@@ -1,0 +1,183 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { extractFile } = require('@electron/asar');
+const diagnosticDir = path.dirname(fileURLToPath(import.meta.url));
+const releaseDir = path.resolve(diagnosticDir, '../../release');
+const version = '0.25.2';
+const newFiles = [
+  `学习资料下载器 ${version}.exe`,
+  `学习资料下载器 Setup ${version}.exe`,
+  `学习资料下载器 Setup ${version}.exe.blockmap`,
+];
+const hashes = new Map();
+
+async function fileInfo(filename) {
+  try {
+    const info = await stat(path.join(releaseDir, filename));
+    return { exists: info.isFile(), byteCount: info.size };
+  } catch {
+    return { exists: false, byteCount: 0 };
+  }
+}
+
+async function sha256(filename) {
+  if (hashes.has(filename)) return hashes.get(filename);
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path.join(releaseDir, filename))) hash.update(chunk);
+  const digest = hash.digest('hex').toUpperCase();
+  hashes.set(filename, digest);
+  return digest;
+}
+
+function renamedCandidate(filename) {
+  const match = /^youtube-learning-downloader-(\d+\.\d+\.\d+)-(portable|setup)\.exe$/.exec(filename);
+  if (!match) return null;
+  return match[2] === 'portable'
+    ? `学习资料下载器 ${match[1]}.exe`
+    : `学习资料下载器 Setup ${match[1]}.exe`;
+}
+
+const result = {
+  version,
+  packagedVersion: null,
+  packagedVersionStatus: 'unreadable',
+  tokenParameterStatus: 'unreadable',
+  newArtifacts: [],
+  oldManifests: [],
+  oldManifestCount: 0,
+  oldEntryCount: 0,
+  oldExactFilenameCount: 0,
+  oldRenamedHashMatchCount: 0,
+  oldHashMatchCount: 0,
+  oldMissingCount: 0,
+  oldMismatchCount: 0,
+  oldInvalidEntryCount: 0,
+  oldExactFilenameStatus: 'unchecked',
+  oldContentHashStatus: 'unchecked',
+  newChecksumFile: `SHA256SUMS-${version}.txt`,
+  newChecksumStatus: 'not_written',
+};
+
+try {
+  const asarFile = path.join(releaseDir, 'win-unpacked/resources/app.asar');
+  const metadata = JSON.parse(extractFile(asarFile, 'package.json').toString('utf8'));
+  result.packagedVersion = typeof metadata.version === 'string' ? metadata.version : null;
+  result.packagedVersionStatus = metadata.version === version ? 'match' : 'mismatch';
+} catch {
+  result.packagedVersionStatus = 'unreadable';
+}
+
+try {
+  const server = await readFile(path.join(releaseDir, 'win-unpacked/resources/server/index.cjs'), 'utf8');
+  result.tokenParameterStatus = server.includes('--tls-max-v1.2') ? 'present' : 'missing';
+} catch {
+  result.tokenParameterStatus = 'unreadable';
+}
+
+for (const filename of newFiles) {
+  const info = await fileInfo(filename);
+  const artifact = { filename, byteCount: info.byteCount, hashStatus: 'missing', sha256: null };
+  if (info.exists && info.byteCount > 0) {
+    try {
+      artifact.sha256 = await sha256(filename);
+      artifact.hashStatus = 'computed';
+    } catch {
+      artifact.hashStatus = 'unreadable';
+    }
+  } else if (info.exists) {
+    artifact.hashStatus = 'empty';
+  }
+  result.newArtifacts.push(artifact);
+}
+
+const manifestFiles = (await readdir(releaseDir))
+  .filter((filename) => /^SHA256SUMS-\d+\.\d+\.\d+\.txt$/.test(filename) && filename !== result.newChecksumFile)
+  .sort();
+result.oldManifestCount = manifestFiles.length;
+
+for (const manifestFile of manifestFiles) {
+  const entries = [];
+  let manifestStatus = 'read';
+  let lines = [];
+  try {
+    lines = (await readFile(path.join(releaseDir, manifestFile), 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim());
+  } catch {
+    manifestStatus = 'unreadable';
+    result.oldInvalidEntryCount += 1;
+  }
+  for (const line of lines) {
+    result.oldEntryCount += 1;
+    const match = /^([a-fA-F0-9]{64}) [ *](.+)$/.exec(line);
+    if (!match || path.basename(match[2]) !== match[2]) {
+      entries.push({ filename: null, hashStatus: 'invalid_entry' });
+      result.oldInvalidEntryCount += 1;
+      continue;
+    }
+    const expected = match[1].toUpperCase();
+    const filename = match[2];
+    const exactInfo = await fileInfo(filename);
+    let resolvedFilename = filename;
+    if (exactInfo.exists) {
+      result.oldExactFilenameCount += 1;
+    } else {
+      const candidate = renamedCandidate(filename);
+      if (candidate && (await fileInfo(candidate)).exists) resolvedFilename = candidate;
+    }
+    const entry = { filename, resolvedFilename, expectedSha256: expected, actualSha256: null, hashStatus: 'missing' };
+    if (!(await fileInfo(resolvedFilename)).exists) {
+      result.oldMissingCount += 1;
+    } else {
+      try {
+        entry.actualSha256 = await sha256(resolvedFilename);
+        entry.hashStatus = entry.actualSha256 === expected ? 'match' : 'mismatch';
+        if (entry.hashStatus === 'match') {
+          result.oldHashMatchCount += 1;
+          if (resolvedFilename !== filename) result.oldRenamedHashMatchCount += 1;
+        } else {
+          result.oldMismatchCount += 1;
+        }
+      } catch {
+        entry.hashStatus = 'unreadable';
+        result.oldMismatchCount += 1;
+      }
+    }
+    entries.push(entry);
+  }
+  result.oldManifests.push({ filename: manifestFile, hashStatus: manifestStatus, entries });
+}
+
+result.oldExactFilenameStatus = result.oldExactFilenameCount === result.oldEntryCount && result.oldInvalidEntryCount === 0 ? 'match' : 'filename_difference';
+result.oldContentHashStatus = result.oldMissingCount === 0 && result.oldMismatchCount === 0 && result.oldInvalidEntryCount === 0 ? 'match' : 'failure';
+const newArtifactsValid = result.packagedVersionStatus === 'match'
+  && result.tokenParameterStatus === 'present'
+  && result.newArtifacts.every((artifact) => artifact.hashStatus === 'computed');
+
+if (newArtifactsValid) {
+  const checksumText = result.newArtifacts.map((artifact) => `${artifact.sha256} *${artifact.filename}`).join('\r\n') + '\r\n';
+  await writeFile(path.join(releaseDir, result.newChecksumFile), checksumText, 'utf8');
+  result.newChecksumStatus = 'written';
+}
+
+await writeFile(path.join(diagnosticDir, 'ARTIFACT_RESULTS.json'), JSON.stringify(result, null, 2) + '\n', 'utf8');
+console.log(JSON.stringify({
+  version: result.version,
+  packagedVersionStatus: result.packagedVersionStatus,
+  tokenParameterStatus: result.tokenParameterStatus,
+  newArtifactCount: result.newArtifacts.length,
+  newChecksumStatus: result.newChecksumStatus,
+  oldManifestCount: result.oldManifestCount,
+  oldEntryCount: result.oldEntryCount,
+  oldExactFilenameCount: result.oldExactFilenameCount,
+  oldRenamedHashMatchCount: result.oldRenamedHashMatchCount,
+  oldHashMatchCount: result.oldHashMatchCount,
+  oldMissingCount: result.oldMissingCount,
+  oldMismatchCount: result.oldMismatchCount,
+  oldContentHashStatus: result.oldContentHashStatus,
+}));
+process.exitCode = newArtifactsValid && result.oldContentHashStatus === 'match' ? 0 : 1;

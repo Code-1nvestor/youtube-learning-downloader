@@ -1,0 +1,13 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+const base = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const db = new DatabaseSync(path.join(base, 'data/app.db'), {readOnly:true});
+const active = db.prepare("SELECT count(*) AS n FROM download_tasks WHERE status IN ('queued','downloading','retrying')").get().n;
+if (active) throw new Error('Active tasks: installation stopped');
+const folder = path.join(base, 'release-backups');
+fs.mkdirSync(folder,{recursive:true});
+const target = path.join(folder, `before-0.25.5-${Date.now()}.db`);
+db.prepare('VACUUM INTO ?').run(target);
+db.close();
+console.log(JSON.stringify({activeTasks:active, backup:target}));

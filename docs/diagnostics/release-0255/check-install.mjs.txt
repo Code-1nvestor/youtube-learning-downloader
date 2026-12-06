@@ -1,0 +1,30 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+const installed = '<APP_ROOT>';
+const packed = path.resolve('release/0.25.5/win-unpacked');
+const sha = p => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const checked = [];
+for (const relative of ['学习资料下载器.exe', 'resources/app.asar', 'resources/server/index.cjs']) {
+  assert.equal(sha(path.join(installed, relative)), sha(path.join(packed, relative)), relative);
+  checked.push(relative);
+}
+function checkClient(folder) {
+  for (const entry of fs.readdirSync(path.join(packed, folder), { withFileTypes: true })) {
+    const relative = path.join(folder, entry.name);
+    if (entry.isDirectory()) checkClient(relative);
+    else { assert.equal(sha(path.join(installed, relative)), sha(path.join(packed, relative)), relative); checked.push(relative); }
+  }
+}
+checkClient('resources/client');
+const data = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const backup = new DatabaseSync(path.join(data, 'release-backups/before-0.25.5-1795535093420.db'), {readOnly:true});
+const current = new DatabaseSync(path.join(data, 'data/app.db'), {readOnly:true});
+assert.deepEqual(current.prepare('SELECT * FROM download_tasks ORDER BY id').all(), backup.prepare('SELECT * FROM download_tasks ORDER BY id').all());
+const counts = current.prepare('SELECT status,count(*) AS count FROM download_tasks GROUP BY status').all();
+backup.close(); current.close();
+const result = { version:'0.25.5', installedFilesMatch:checked, taskRecordsUnchanged:true, counts };
+fs.writeFileSync(new URL('./INSTALL_CHECK.json', import.meta.url), JSON.stringify(result,null,2));
+console.log(JSON.stringify(result));

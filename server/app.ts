@@ -25,6 +25,7 @@ import type { CookieService } from './services/cookie.service.ts';
 import type { SubtitleService } from './services/subtitle.service.ts';
 import type { HistoryService } from './services/history.service.ts';
 import type { SettingsService } from './services/settings.service.ts';
+import type { ProxyService } from './services/proxy.service.ts';
 import type { ToolUpdateService } from './services/tool-update.service.ts';
 import type { ConnectivityService } from './services/connectivity.service.ts';
 import type { BackupService } from './services/backup.service.ts';
@@ -51,9 +52,10 @@ export function createApp(
   settingsService: SettingsService,
   toolUpdateService: ToolUpdateService,
   connectivityService: ConnectivityService,
-  runtimeStatus: RuntimeStatus,
+  runtimeStatus: RuntimeStatus | (() => RuntimeStatus),
   backupService: BackupService,
   desktopApiToken: string,
+  proxyService?: ProxyService,
 ): Express {
   const app = express();
 
@@ -65,7 +67,8 @@ export function createApp(
 
   // -- 健康检查（前端联调与部署探活使用）--
   app.get('/api/health', (_req, res) => {
-    res.json(ok({ status: 'ok', uptime: process.uptime(), runtime: runtimeStatus }));
+    const runtime = typeof runtimeStatus === 'function' ? runtimeStatus() : runtimeStatus;
+    res.json(ok({ status: 'ok', uptime: process.uptime(), runtime }));
   });
 
   // -- 业务路由 --
@@ -75,7 +78,8 @@ export function createApp(
   app.use('/api/auth', createAuthRouter(cookieService, desktopApiToken));
   app.use('/api/subtitle', createSubtitleRouter(subtitleService));
   app.use('/api/history', createHistoryRouter(historyService, queueService));
-  app.use('/api/settings', createSettingsRouter(settingsService, queueService, subtitleService));
+  app.use('/api/settings', createSettingsRouter(settingsService, queueService, subtitleService,
+    proxyService ? (force) => proxyService.getStatus(force) : undefined));
   app.use('/api/runtime', createRuntimeRouter(toolUpdateService, queueService, connectivityService));
 
   // In production the backend serves the Vite build, so the desktop app needs one local service.

@@ -1,0 +1,14 @@
+构建日志摘要。保留打包阶段、产物和构建工具信息。
+
+vite v5.4.21 building for production...
+✓ 70 modules transformed.
+../dist/client/registerSW.js                0.13 kB
+../dist/client/assets/index-Ca93eost.js   244.18 kB │ gzip: 76.37 kB
+✓ built in 1.90s
+../dist/client/sw.js
+../dist/client/workbox-9c191d2f.js
+• electron-builder  version=26.15.3 os=10.0.26200
+• packaging       platform=win32 arch=x64 electron=43.2.0 appOutDir=release\0.25.5\win-unpacked
+• building        target=nsis file=release\0.25.5\学习资料下载器 Setup 0.25.5.exe archs=x64 oneClick=false perMachine=false
+• building block map  blockMapFile=release\0.25.5\学习资料下载器 Setup 0.25.5.exe.blockmap
+• building        target=portable file=release\0.25.5\学习资料下载器 0.25.5.exe archs=x64

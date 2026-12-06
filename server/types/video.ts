@@ -52,6 +52,8 @@ export interface SubtitleInfo {
 
 /** 单个视频的标准化信息 */
 export interface VideoInfo {
+  anonymousLoginRequired?: boolean;
+  qualityProbeFailure?: 'proxy' | 'other';
   id: string;
   title: string;
   /** 匿名优先；只有匿名解析失败后才标记为 Cookie 兜底。 */

@@ -1,7 +1,8 @@
-import type { ProcessResult } from '../core/process.ts';
+import type { ProcessResult, RunProcessOptions } from '../core/process.ts';
 import { runProcess } from '../core/process.ts';
 import { getYtDlpRuntimeArgs } from '../core/yt-dlp-runtime.ts';
-import { translateCookieError } from '../core/yt-dlp-errors.ts';
+import { getYtDlpNetworkArgs, getYtDlpProcessEnv, type ProxyFailureReporter, type ProxyUrlProvider } from '../core/yt-dlp-network.ts';
+import { contextualizeYtDlpProxyError, translateCookieError, translateYtDlpError } from '../core/yt-dlp-errors.ts';
 import { AppError } from '../types/errors.ts';
 import type { BrowserCookieName } from '../types/auth.ts';
 
@@ -10,7 +11,7 @@ export const OFFICIAL_COOKIE_TEST_VIDEO = 'https://www.youtube.com/watch?v=YE7Vz
 type ProcessRunner = (
   command: string,
   args: string[],
-  options?: { timeoutMs?: number; maxOutputBytes?: number },
+  options?: RunProcessOptions,
 ) => Promise<ProcessResult>;
 
 export interface BrowserCookieSnapshotExportOptions {
@@ -19,6 +20,8 @@ export interface BrowserCookieSnapshotExportOptions {
   outputPath: string;
   denoBinary?: string;
   proxyUrl?: string;
+  getProxyUrl?: ProxyUrlProvider;
+  onProxyFailure?: ProxyFailureReporter;
   run?: ProcessRunner;
 }
 
@@ -36,7 +39,7 @@ export function buildBrowserCookieSnapshotArgs(
     '--no-warnings',
     ...getYtDlpRuntimeArgs(denoBinary),
   ];
-  if (proxyUrl?.trim()) args.push('--proxy', proxyUrl.trim());
+  args.push(...getYtDlpNetworkArgs(proxyUrl));
   args.push(OFFICIAL_COOKIE_TEST_VIDEO);
   return args;
 }
@@ -45,20 +48,26 @@ export async function exportBrowserCookieSnapshot(
   options: BrowserCookieSnapshotExportOptions,
 ): Promise<void> {
   const runner = options.run ?? runProcess;
+  const proxyUrl = options.getProxyUrl ? await options.getProxyUrl() : options.proxyUrl;
   const args = buildBrowserCookieSnapshotArgs(
     options.browser,
     options.outputPath,
     options.denoBinary,
-    options.proxyUrl,
+    proxyUrl,
   );
   const result = await runner(options.binary, args, {
     timeoutMs: 120_000,
     maxOutputBytes: 8 * 1024 * 1024,
-  });
+    env: getYtDlpProcessEnv(proxyUrl),
+  }).catch((error: unknown) => { throw contextualizeYtDlpProxyError(error, proxyUrl, options.onProxyFailure); });
   if (result.exitCode === 0) return;
 
   const translated = translateCookieError(result.stderr);
   if (translated) throw translated;
+  const networkError = translateYtDlpError(result.stderr, 'Cookie 快照导入失败');
+  if (networkError.code === 'NETWORK_ERROR') {
+    throw contextualizeYtDlpProxyError(networkError, proxyUrl, options.onProxyFailure);
+  }
   throw new AppError(
     'COOKIE_ERROR',
     'Chrome Cookie 快照导入失败；请完全关闭 Chrome 后重试',

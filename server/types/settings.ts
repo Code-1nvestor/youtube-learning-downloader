@@ -1,10 +1,24 @@
+export type ProxyMode = 'auto' | 'manual' | 'direct';
+
+export interface ProxyProfile {
+  id: string;
+  name: string;
+  url: string;
+}
+
 /** 用户可在运行时修改并持久化的应用设置。 */
 export interface AppSettings {
   downloadPath: string;
   maxConcurrent: number;
   maxRetries: number;
   namingTemplate: string;
-  /** yt-dlp 使用的代理地址；空字符串表示直连。 */
+  /** 网络请求使用的代理来源。 */
+  proxyMode: ProxyMode;
+  /** 有序代理候选；直连档固定存在，但不参加自动探测。 */
+  proxyProfiles: ProxyProfile[];
+  /** 手动选中的稳定档位 ID。自动探测不改写此值。 */
+  selectedProxyProfileId: string;
+  /** 兼容旧客户端，保存手动选中档位的 URL。 */
   proxyUrl: string;
   /** 温和下载模式总开关 */
   gentleMode: boolean;

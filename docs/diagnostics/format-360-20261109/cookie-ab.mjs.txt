@@ -1,0 +1,169 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { currentWindowsIdentity } from '../../server/core/sensitive-file.ts';
+import { runProcess } from '../../server/core/process.ts';
+import { YtDlpService } from '../../server/core/yt-dlp.service.ts';
+
+const appData = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const resources = '<APP_ROOT>/resources';
+const target = '<MEDIA_URL>';
+const active = path.join(appData, 'tools', 'yt-dlp.exe');
+const nightly = fileURLToPath(new URL('./yt-dlp-nightly-2026.11.04.232659.exe', import.meta.url));
+const expectedNightlyHash = '85c8d440422108bee7ecd11e584d56cc04fb3bd1a0b3200bdc8a66d5c5a985fc';
+const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const identity = currentWindowsIdentity();
+if (!identity || sha256(nightly) !== expectedNightlyHash) throw new Error('Diagnostic precondition failed.');
+
+const cookieDirectory = path.join(appData, '.cookies');
+const config = JSON.parse(fs.readFileSync(path.join(cookieDirectory, 'config.json'), 'utf8'));
+const names = new Map([['managed', 'youtube-auth.txt'], ['snapshot', 'chrome-snapshot.txt'], ['file', 'cookies.txt']]);
+const name = names.get(config.source);
+if (!name) throw new Error('The app does not have a supported saved Cookie file.');
+const original = path.join(cookieDirectory, name);
+const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-private-format-ab-'));
+const temporaryCookie = path.join(temporaryDirectory, 'youtube.txt');
+const cases = [];
+const startedAt = new Date().toISOString();
+const cleanDefaultComparison = process.argv.includes('--default-clean');
+const verifySource = process.argv.includes('--verify-source');
+let originalHash;
+let protectedCopy = false;
+
+function compare(label, binary, client, useProvider = true) {
+  fs.copyFileSync(original, temporaryCookie, fs.constants.COPYFILE_EXCL);
+  protectedCopy = true;
+  try {
+    const args = [
+      '--ignore-config', '--no-cache-dir', '--encoding', 'utf-8', '--verbose',
+      '--skip-download', '--dump-single-json', '--no-playlist',
+      '--socket-timeout', '14', '--retries', '0', '--extractor-retries', '0',
+      '--js-runtimes', `deno:${resources}/bin/deno.exe`, '--remote-components', 'ejs:npm',
+      '--proxy', 'http://127.0.0.1:10808',
+    ];
+    if (useProvider) {
+      args.push('--plugin-dirs', `${resources}/components/bgutil/versions/1.3.2`,
+        '--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416');
+    } else {
+      args.push('--no-plugin-dirs');
+    }
+    if (client) args.push('--extractor-args', `youtube:player_client=${client}`);
+    args.push('--cookies', temporaryCookie, target);
+    const started = Date.now();
+    const run = spawnSync(binary, args, {
+      windowsHide: true, encoding: 'utf8', timeout: 55_000, maxBuffer: 12 * 1024 * 1024,
+    });
+    const stderr = run.stderr ?? '';
+    const markers = {
+      loggedIn: /account cookies|authenticated|logged.in/i.test(stderr),
+      botVerification: /not a bot|sign in to confirm/i.test(stderr),
+      cookieExpired: /cookies?.{0,100}(?:no longer valid|expired|rotated)/i.test(stderr),
+      challengeFailed: /challenge solving failed|failed to solve.{0,35}(?:challenge|signature)|signature extraction failed/i.test(stderr),
+      challengeSolved: /solved (?:n|sig(?:nature)?) challenge|successfully solved/i.test(stderr),
+      denoSolver: /\[jsc:deno\]/i.test(stderr),
+      gvsToken: /retrieved (?:a )?gvs PO Token/i.test(stderr),
+      tokenMissing: /(?:gvs|GVS) PO Token.{0,100}not provided|failed to fetch.{0,30}PO Token/i.test(stderr),
+      sabrMissingUrls: /missing a URL|forcing SABR|SABR.only streaming/i.test(stderr),
+      tlsOrNetwork: /BAD_DECRYPT|certificate verify failed|ProxyError|timed out/i.test(stderr),
+    };
+    let formats = [];
+    let audioTracks = 0;
+    try {
+      const parsed = JSON.parse(run.stdout ?? '');
+      audioTracks = (parsed.formats ?? []).filter(f => f.acodec && f.acodec !== 'none'
+        && f.vcodec === 'none' && !f.has_drm).length;
+      formats = (parsed.formats ?? []).filter(f => Number.isFinite(f.width) && Number.isFinite(f.height)
+        && f.vcodec && f.vcodec !== 'none').map(f => ({
+        id: /^[\w.-]{1,40}$/.test(f.format_id) ? f.format_id : 'other',
+        width: f.width, height: f.height, p: Math.min(f.width, f.height),
+      }));
+    } catch { /* No valid JSON when extraction fails. */ }
+    const result = {
+      label, client: client ?? 'default', exitCode: run.status, timedOut: run.error?.code === 'ETIMEDOUT',
+      elapsedMs: Date.now() - started, markers, highest: Math.max(0, ...formats.map(f => f.p)), audioTracks, formats,
+    };
+    cases.push(result);
+    console.log(JSON.stringify(result));
+    return result;
+  } finally {
+    fs.rmSync(temporaryCookie, { force: true });
+  }
+}
+
+try {
+  // Set a private directory ACL before reading or copying credential contents.
+  execFileSync('icacls.exe', [temporaryDirectory, '/inheritance:r', '/grant:r', `${identity}:(OI)(CI)(F)`], {
+    windowsHide: true, stdio: 'ignore',
+  });
+  originalHash = sha256(original);
+  if (verifySource) {
+    fs.copyFileSync(original, temporaryCookie, fs.constants.COPYFILE_EXCL);
+    protectedCopy = true;
+    const modes = [];
+    const service = new YtDlpService({
+      binary: active,
+      getProxyUrl: async () => 'http://127.0.0.1:10808',
+      getCookieArg: () => ({ flag: '--cookies', value: temporaryCookie }),
+      getYoutubeRuntimeConfig: () => ({
+        denoBinary: `${resources}/bin/deno.exe`,
+        poTokenProvider: {
+          pluginPath: `${resources}/components/bgutil/versions/1.3.2`,
+          baseUrl: 'http://127.0.0.1:4416',
+          version: '1.3.2',
+        },
+      }),
+      runProcess: (command, args, options) => {
+        modes.push(args.includes('youtube:player_client=mweb') ? 'mweb' : 'default');
+        return runProcess(command, ['--ignore-config', '--no-cache-dir', '--skip-download', ...args], options);
+      },
+    });
+    let result;
+    try {
+      const response = await service.resolve(target, 'cookie');
+      const video = response.videos[0];
+      const videoFormats = video.formats.filter(format => format.hasVideo);
+      result = {
+        modes, accessMode: video.accessMode, authentication: video.authentication,
+        highest: Math.max(...videoFormats.map(format => Number.parseInt(format.qualityLabel, 10) || 0)),
+        videoTracks: videoFormats.length,
+        audioTracks: video.formats.filter(format => format.hasAudio && !format.hasVideo).length,
+      };
+    } catch {
+      result = { modes, success: false };
+    }
+    cases.push(result);
+    console.log(JSON.stringify(result));
+    if (result.highest < 2160 || result.accessMode !== 'direct' || modes.join(',') !== 'mweb,default') {
+      process.exitCode = 1;
+    }
+  } else if (cleanDefaultComparison) {
+    compare('active-default-without-provider', active, undefined, false);
+    compare('nightly-default-without-provider', nightly, undefined, false);
+  } else {
+    const before = compare('active-mweb', active, 'mweb');
+    if (before.highest <= 360) {
+      const after = compare('nightly-mweb', nightly, 'mweb');
+      if (after.highest <= 360 && !after.markers.cookieExpired) {
+        const fallback = compare('nightly-default', nightly);
+        if (fallback.highest <= 360 && after.markers.sabrMissingUrls) {
+          compare('nightly-mweb-and-safari', nightly, 'mweb,web_safari');
+        }
+      }
+    }
+  }
+} finally {
+  fs.rmSync(temporaryCookie, { force: true });
+  fs.rmdirSync(temporaryDirectory);
+  const cleanup = {
+    protectedCopy,
+    privateCopyRemoved: !fs.existsSync(temporaryDirectory),
+    originalUnchanged: originalHash !== undefined && originalHash === sha256(original),
+  };
+  console.log(JSON.stringify(cleanup));
+  const report = verifySource ? './FIXED_SOURCE.json'
+    : cleanDefaultComparison ? './AUTHENTICATED_DEFAULT_AB.json' : './AUTHENTICATED_AB.json';
+  fs.writeFileSync(new URL(report, import.meta.url), JSON.stringify({ startedAt, cases, cleanup }, null, 2));
+}

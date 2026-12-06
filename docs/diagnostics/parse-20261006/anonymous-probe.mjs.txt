@@ -1,0 +1,69 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const resourceRoot = '<APP_ROOT>/resources';
+const target = '<MEDIA_URL>';
+const args = ['--ignore-config', '--no-cache-dir', '--encoding', 'utf-8', '--verbose',
+  '--sleep-requests', '1', '--dump-json', '--no-playlist', '--no-warnings',
+  '--js-runtimes', `deno:${resourceRoot}/bin/deno.exe`, '--remote-components', 'ejs:npm',
+  '--plugin-dirs', `${resourceRoot}/components/bgutil/versions/1.3.2`,
+  '--extractor-args', 'youtube:player_client=mweb',
+  '--extractor-args', 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416',
+  '--proxy', 'http://127.0.0.1:10808'];
+const results = [];
+function sanitize(input) {
+  return String(input).replace(/https?:\/\/\S+/g, '<URL>')
+    .replace(/<USER_PROFILE>\\]+/g, '<USER>')
+    .replace(/((?:visitor_data|visitorData|content_binding|po_token)\s*[=:]\s*)\S+/gi, '$1<REDACTED>');
+}
+async function test(label, binary, extra = []) {
+  console.log(`TEST ${label}`);
+  const started = Date.now();
+  const child = spawn(binary, [...args, ...extra, target], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  console.log(`DIAGNOSTIC_PID ${child.pid}`);
+  let stdout = '', stderr = '', timedOut = false;
+  const timeline = [];
+  const timer = setTimeout(() => {
+    timedOut = true;
+    console.log(`${label} LIMIT 60000ms`);
+    const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    killer.on('error', () => child.kill());
+  }, 60_000);
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => {
+    stderr += chunk;
+    for (const line of String(chunk).split(/\r?\n/)) {
+      if (line.includes('Command-line config:')) continue;
+      if (!/Downloading|Generating|ERROR:|WARNING:|Fetching|challenge|playability|Token|Sleeping|formats|Error reaching|version stable|jsc|Executing/.test(line)) continue;
+      const safe = sanitize(`${Date.now() - started}ms: ${line}`);
+      timeline.push(safe);
+      console.log(`${label} ${safe}`);
+    }
+  });
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', code => {
+      clearTimeout(timer);
+      const result = { label, code, timedOut, elapsedMs: Date.now() - started, timeline, stderr: sanitize(stderr) };
+      try {
+        const data = JSON.parse(stdout.trim());
+        result.video = { id: data.id, title: data.title, formats: data.formats?.length,
+          maxHeight: Math.max(...(data.formats ?? []).map(format => format.height ?? 0)) };
+      } catch { /* No valid metadata on failed probes. */ }
+      results.push(result);
+      console.log(JSON.stringify({ ...result, timeline: undefined, stderr: undefined }));
+      resolve(result);
+    });
+  });
+}
+try {
+  const first = await test('installed-anonymous', `${resourceRoot}/bin/yt-dlp.exe`);
+  if (first.timedOut) {
+    await test('installed-anonymous-no-format-check', `${resourceRoot}/bin/yt-dlp.exe`, ['--no-check-formats']);
+  } else if (!first.video) {
+    await test('2026.08.19-anonymous', path.resolve('.diagnostics/parse-20261005/yt-dlp-2026.08.19.exe'));
+  }
+} finally {
+  fs.writeFileSync(new URL('./ANONYMOUS_RESULTS.json', import.meta.url), JSON.stringify(results, null, 2));
+}

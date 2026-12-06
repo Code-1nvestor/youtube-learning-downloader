@@ -1,0 +1,74 @@
+{
+  "testedAt": "2026-10-18T02:03:16.779Z",
+  "checks": [
+    {
+      "profileId": "clash",
+      "profileName": "Clash",
+      "url": "http://127.0.0.1:7890",
+      "tcp": "failed",
+      "exit": "skipped",
+      "elapsedMs": 4,
+      "reason": "端口无监听；出口不可达（TCP 失败，未发送出口请求）"
+    },
+    {
+      "profileId": "v2rayn",
+      "profileName": "v2rayN",
+      "url": "http://127.0.0.1:10808",
+      "tcp": "passed",
+      "exit": "passed",
+      "elapsedMs": 404
+    },
+    {
+      "profileId": "direct",
+      "profileName": "直连",
+      "url": "",
+      "tcp": "skipped",
+      "exit": "failed",
+      "elapsedMs": 2072,
+      "reason": "YouTube 出口验证超时（3 秒）"
+    }
+  ],
+  "status": {
+    "mode": "auto",
+    "source": "auto",
+    "url": "http://127.0.0.1:10808",
+    "available": true,
+    "profileId": "v2rayn",
+    "profileName": "v2rayN",
+    "testedAt": "2026-10-18T02:03:16.771Z",
+    "elapsedMs": 402,
+    "checks": [
+      {
+        "profileId": "clash",
+        "profileName": "Clash",
+        "url": "http://127.0.0.1:7890",
+        "tcp": "failed",
+        "exit": "skipped",
+        "elapsedMs": 1,
+        "reason": "端口无监听；出口不可达（TCP 失败，未发送出口请求）"
+      },
+      {
+        "profileId": "v2rayn",
+        "profileName": "v2rayN",
+        "url": "http://127.0.0.1:10808",
+        "tcp": "passed",
+        "exit": "passed",
+        "elapsedMs": 393
+      }
+    ],
+    "cached": false
+  },
+  "logs": {
+    "lines": 2,
+    "observedMarkers": []
+  },
+  "cookieUsed": false,
+  "mediaDownloaded": false,
+  "providerAvailable": true,
+  "parse": {
+    "success": false,
+    "code": "RATE_LIMITED",
+    "message": "YouTube 要求进行人机验证，请在设置页面配置浏览器 Cookie 后重试",
+    "elapsedMs": 11554
+  }
+}

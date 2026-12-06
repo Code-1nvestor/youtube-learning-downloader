@@ -1,0 +1,27 @@
+{
+  "profile": "0.25.2-packaged-production-backend",
+  "mediaDownloaded": false,
+  "privateCookieCopyProtected": true,
+  "providerAvailable": true,
+  "providerVersion": "1.3.2",
+  "providerLaunchedWithTLS12": true,
+  "elapsedMs": 18007,
+  "httpStatus": 200,
+  "video": {
+    "duration": 544,
+    "authentication": "cookie",
+    "accessMode": "pot",
+    "formatCount": 32,
+    "resolutions": [
+      "1920x1080",
+      "1280x720",
+      "854x480",
+      "640x360",
+      "426x240",
+      "256x144"
+    ]
+  },
+  "success": true,
+  "privateCookieCopyRemoved": true,
+  "originalCookieUnchanged": true
+}

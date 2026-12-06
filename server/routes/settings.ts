@@ -3,6 +3,7 @@ import type { SettingsService } from '../services/settings.service.ts';
 import type { QueueService } from '../services/queue.service.ts';
 import type { SubtitleService } from '../services/subtitle.service.ts';
 import type { UpdateAppSettingsInput } from '../types/settings.ts';
+import type { NetworkProxyStatus } from '../types/runtime.ts';
 import { AppError } from '../types/errors.ts';
 import { ok } from '../types/result.ts';
 
@@ -10,11 +11,32 @@ export function createSettingsRouter(
   settingsService: SettingsService,
   queueService: QueueService,
   subtitleService: SubtitleService,
+  getProxyStatus?: (force?: boolean) => Promise<NetworkProxyStatus>,
 ): Router {
   const router = Router();
 
   router.get('/', (_req, res) => {
     res.json(ok(settingsService.getStatus()));
+  });
+
+  router.get('/proxy-status', async (req, res, next) => {
+    try {
+      if (getProxyStatus) {
+        res.json(ok(await getProxyStatus(req.query.refresh === '1')));
+        return;
+      }
+      const { proxyMode, proxyUrl } = settingsService.getSettings();
+      const status: NetworkProxyStatus = {
+        mode: proxyMode,
+        source: proxyMode,
+        url: proxyMode === 'manual' ? proxyUrl : '',
+        available: proxyMode !== 'auto',
+        ...(proxyMode === 'auto' ? { message: '代理不可用：自动探测尚未配置，请检查代理软件或选择手动档位。' } : {}),
+      };
+      res.json(ok(status));
+    } catch (error) {
+      next(error);
+    }
   });
 
   router.put('/', (req, res) => {
@@ -26,7 +48,10 @@ export function createSettingsRouter(
       'maxConcurrent',
       'maxRetries',
       'namingTemplate',
+      'proxyMode',
       'proxyUrl',
+      'proxyProfiles',
+      'selectedProxyProfileId',
       'gentleMode',
       'gentleRateLimitMbps',
       'gentleCooldownSeconds',

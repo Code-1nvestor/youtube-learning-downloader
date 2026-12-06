@@ -1,0 +1,251 @@
+测试日志摘要。保留每项测试的结果和汇总。
+
+ok 1 - uses Electron relaunch for an installed build
+ok 2 - relaunches the original portable executable with the existing arguments
+ok 3 - detects a portable extraction by its temp path when the builder variable is absent
+ok 4 - settings API selects three proxy modes and refreshes auto profiles without overwriting the manual selection
+ok 5 - settings API reports unavailable profiles without falling back to direct
+ok 6 - health reads current provider status after it stops or recovers
+ok 7 - managed YouTube login Cookie can only be saved by the desktop main process
+ok 8 - HTTP download flow persists completed and cancelled tasks across restart
+ok 9 - HTTP history deletion cannot remove an active task or its persisted state
+ok 10 - HTTP download creation rejects conflicts atomically and safely renames on confirmation
+ok 11 - exports settings and tasks without Cookie material
+ok 12 - accepts legacy backups without gentle settings and fills safe defaults
+ok 13 - migrates a legacy backup address into an automatic default profile
+ok 14 - validates explicit proxy modes while preserving their saved manual address
+ok 15 - restores atomically and converts runnable backup tasks to paused
+ok 16 - normalizes legacy system mode in backups without importing runtime proxy state
+ok 17 - rejects malformed profile backups and keeps validated profiles independent of input
+ok 18 - rejects unsafe backups and refuses restore while work is running
+ok 19 - rolls the database back when a restore write fails
+ok 20 - snapshot export targets only the official video and writes a Cookie file
+ok 21 - snapshot export never exposes yt-dlp stderr in its public error
+ok 22 - browser process snapshot ignores exited records and Chrome crashpad only
+ok 23 - browser process snapshot blocks every other live or uncertain Chrome process
+ok 24 - browser process snapshot handles empty and malformed PowerShell output safely
+ok 25 - Windows browser detection requests structured process state without a shell
+ok 26 - browser process snapshot command uses only the mapped process name
+ok 27 - Cookie snapshot export reads an async proxy for every export and keeps direct access explicit
+ok 28 - Cookie export reports unavailable proxy instead of requesting a new browser login
+ok 29 - prefers a packaged Windows tool over the PATH fallback
+ok 30 - falls back to the configured command when no packaged tool exists
+ok 31 - resolves a bundled Deno runtime from the desktop resources directory
+ok 32 - prefers a user-updated tool over the packaged copy
+ok 33 - summarizes only tasks that would be interrupted by application exit
+ok 34 - closes immediately when no active download can be interrupted
+ok 35 - keeps the application open when the user chooses to continue downloading
+ok 36 - closes after explicit confirmation and allows the approved close event through
+ok 37 - uses a conservative confirmation when queue status cannot be read
+ok 38 - coalesces repeated close attempts while one confirmation is pending
+ok 39 - reports a successful YouTube parse without downloading media
+ok 40 - returns actionable RATE_LIMITED and network diagnostic results
+ok 41 - explains how to refresh a configured Cookie that still fails verification
+ok 42 - keeps Cookie extraction failures actionable in connectivity diagnostics
+ok 43 - routes snapshot rejection to the one-time Chrome refresh action
+ok 44 - rejects overlapping connection tests
+ok 45 - connection diagnostics report the same proxy snapshot passed to the parse even if settings change
+ok 46 - failed auto probes are displayed without making a misleading connection attempt
+ok 47 - explicit direct mode parses without a proxy and reports it as available
+ok 48 - restores file Cookie configuration across application restarts
+ok 49 - restores an explicitly selected 0.24 browser compatibility mode
+ok 50 - migrates a legacy direct-browser configuration without reading Chrome again
+ok 51 - stores and restores app-managed YouTube login cookies
+ok 52 - imports and restores an isolated Chrome Cookie snapshot
+ok 53 - failed snapshot refresh preserves the previous valid snapshot
+ok 54 - running Chrome blocks snapshot import before browser data is accessed
+ok 55 - saves a backup through a temporary file before atomically renaming it
+ok 56 - does not write anything when backup save is cancelled
+ok 57 - validates and confirms a restore before replacing data and restarting
+ok 58 - a cancelled confirmation and oversized file cannot restore data
+ok 59 - migrates version 1 databases without losing unfinished tasks
+ok 60 - redacts local paths, authentication fields, Cookie rows, and signed URLs
+ok 61 - builds a useful whitelist report without copying private settings
+ok 62 - includes the selected profile and probe time while redacting addresses and failure details
+ok 63 - describes a manual proxy as selected rather than claiming it was probed
+ok 64 - keeps the explicit all-proxies-unavailable error and both failed profile records
+ok 65 - identifies a Chrome Cookie snapshot without exposing its file
+ok 66 - reads only the requested complete-line tail of a backend log
+ok 67 - desktop diagnostic action saves a UTF-8 report only after confirmation
+ok 68 - desktop diagnostic action writes nothing when the user cancels
+ok 69 - desktop file actions resolve a completed task by ID before opening it
+ok 70 - desktop file actions reject untrusted IDs before querying the backend
+ok 71 - desktop file actions report missing or unfinished results without opening anything
+ok 72 - desktop file actions never open a non-media extension
+ok 73 - download preferences and per-video actual format IDs survive restart
+ok 74 - invalid persisted values are isolated and safely reset
+ok 75 - parses the same progress line from stdout and stderr
+ok 76 - keeps unknown JSON values undefined and never substitutes a fake zero percent
+ok 77 - accepts bare yt-dlp NA placeholders in numeric template fields
+ok 78 - does not expose a numeric percent when only the total size is unknown
+ok 79 - returns null for malformed JSON, metadata JSON, and unrelated warnings
+ok 80 - recognizes video and audio streams from info_dict codecs and format id
+ok 81 - recognizes preparing, merging, post-processing, and explicit completion text
+ok 82 - recognizes conventional text progress without treating warnings as progress
+ok 83 - builds download arguments with ffmpeg, subtitles, cookies, and a safe video URL
+ok 84 - adds gentle download limits only while gentle mode is enabled
+ok 85 - blocks a download before launch when disk space is insufficient
+ok 86 - allows a download when disk space is sufficient or cannot be read
+ok 87 - extracts real MP3 and M4A audio instead of only changing the file extension
+ok 88 - re-encodes non-WebM source formats into a real WebM output
+ok 89 - keeps anonymous format identity during download and only retries Cookie after bot verification
+ok 90 - rejects embedded subtitles for audio-only output before launching yt-dlp
+ok 91 - parses JSON progress output and ignores unrelated or malformed lines
+ok 92 - isolates and removes only one cancelled task artifacts
+ok 93 - refreshes async proxy before each download attempt and can switch to explicit direct access
+ok 94 - aborting while the proxy is being read prevents starting the download process
+ok 95 - download reports a proxy connection failure without misclassifying it as authentication
+ok 96 - actual format choices pair video-only streams with audio and infer safe containers
+ok 97 - actual format choices ignore storyboard-like entries and duplicate IDs
+ok 98 - preset selectors prioritize resolution and require an exact explicit quality
+ok 99 - WebM presets use real formats and fall back to transcoding when cookies expose only MP4
+ok 100 - resolution choices expose every real resolution and mark conversion per quality
+ok 101 - same-resolution native streams win without hiding a higher foreign stream
+ok 102 - portrait 1080x1920 stays 1080p and exact dimensions are visible
+ok 103 - nonstandard dimensions are displayed exactly without rounding to K labels
+ok 104 - an explicit quality never falls back to a lower or unknown-resolution track
+ok 105 - pausing or cancelling the only queued task clears a gentle cooldown timer
+ok 106 - shutdown during gentle cooldown prevents queued work from starting after the deadline
+ok 107 - uses a safe batch limit when settings cannot be loaded
+ok 108 - respects enabled setting and does not limit batches when disabled
+ok 109 - sanitizes Windows-invalid characters while preserving folders
+ok 110 - starts a verified versioned provider on loopback and exposes its immutable profile
+ok 111 - rejects an active manifest that escapes the component directory
+ok 112 - adds the TLS 1.2 cap before --import in the Electron runtime
+ok 113 - allows a cold start exceeding the old 15-second deadline
+ok 114 - bounds a stalled start and explains potentially incomplete fallback formats
+ok 115 - an asynchronous spawn error returns a failed status without an unhandled error
+ok 116 - stopping during a health check cannot revive the stopped provider
+ok 117 - Provider strips inherited proxy environment variables while preserving unrelated runtime state
+ok 118 - both process executors pass the isolated direct environment to their child process
+ok 119 - acceptance 1: auto selects simulated Clash 7890 through the production HTTP resolve route
+ok 120 - acceptance 2: auto skips closed simulated Clash and selects v2rayN 10808
+ok 121 - acceptance 3: both simulated ports closed returns HTTP 502 with both probe outcomes before yt-dlp runs
+ok 122 - acceptance 4: legacy SQLite proxyUrl migrates once and survives a closed database restart
+ok 123 - acceptance 5: manual performs no probes and returns explicit HTTP 502 for actual runner transport failure
+ok 124 - acceptance 6: verified direct profile omits yt-dlp --proxy and blocks inherited/system proxy through environment
+ok 125 - a closed cached port triggers a new selection on the next HTTP request without waiting 60 seconds
+ok 126 - real loopback TCP and system curl verify a local HTTP proxy, direct exit, and a closed-port gate
+ok 127 - exit probes use the same default proxy port as the TCP and URL layers
+ok 128 - a failed TCP check never sends an exit request and explains the skipped stage
+ok 129 - exit probes reject interception pages and certificate failures without leaking raw output
+ok 130 - auto uses ordered successful profiles and never silently chooses the built-in direct profile
+ok 131 - a listening port without a working YouTube exit is not considered available
+ok 132 - all failed profiles produce an actionable error and log both stages
+ok 133 - manual uses the selected profile with no TCP or exit probes
+ok 134 - direct checks only the direct exit and clearly reports a blocked exit
+ok 135 - successful exits are cached for 60s while new requests still check the cached TCP port
+ok 136 - closing a cached proxy triggers a fresh scan immediately
+ok 137 - failures are retried on the next operation rather than cached for 60s
+ok 138 - concurrent requests share one probe and receive independent status snapshots
+ok 139 - late probes cannot overwrite the status for newly saved settings
+ok 140 - execution failure invalidates cached success and is visible until the next operation
+ok 141 - forced refresh and settings changes bypass the successful exit cache
+ok 142 - a forced refresh during a cached TCP check still performs an exit check
+ok 143 - counts running and paused work without keeping completed history in the badge
+ok 144 - uses the first queue sync as a silent baseline
+ok 145 - reports newly completed and failed tasks without repeating unchanged terminal states
+ok 146 - reports a fast task that first appears after it has already completed
+ok 147 - a new unknown-size audio phase does not retain the previous video percentage
+ok 148 - pause and cancel never exceed the configured concurrency
+ok 149 - rejects an output path that escapes the download root
+ok 150 - automatically retries transient failures and eventually completes
+ok 151 - does not automatically retry non-transient failures
+ok 152 - retries a failed task restored from history after restart
+ok 153 - rejects an existing output atomically and can safely rename it
+ok 154 - rejects a duplicate inside one batch without creating partial tasks
+ok 155 - restores a persisted retry timer after restart without duplicating the task
+ok 156 - gentle mode fixes effective concurrency at one and waits for cooldown
+ok 157 - protective errors pause queued work only when gentle mode is enabled
+ok 158 - protective errors behave as ordinary failures when gentle mode is disabled
+ok 159 - enforces the gentle batch limit before creating tasks and allows its boundary cases
+ok 160 - protective errors pause existing retrying tasks and clear their retry timers
+ok 161 - routes connection failures to the setting that can resolve them
+ok 162 - routes Cookie extraction failures to an actionable Cookie repair step
+ok 163 - explains task state conflicts without sending users to unrelated settings
+ok 164 - normalizes trusted app versions and detects a different running release
+ok 165 - clears only service worker and Cache Storage for the local desktop origin
+ok 166 - refuses to clear storage for a non-local or non-HTTP origin
+ok 167 - keeps the pasted link and pending state while switching views
+ok 168 - ends the waiting state and keeps a successful result visible
+ok 169 - ends the waiting state and keeps a resolve error visible
+ok 170 - keeps equivalent resolve results on the same stable identity
+ok 171 - changes identity when result content or ordering changes
+ok 172 - builds a shell-free Windows ACL command for only the current identity
+ok 173 - writes the secret locally and applies the injected Windows ACL without exposing content
+ok 174 - reports ACL failure without placing Cookie content in the warning
+ok 175 - persists application settings and reloads them after restart
+ok 176 - preserves the saved manual address across proxy modes and restarts
+ok 177 - migrates the legacy address once into a default profile and auto mode
+ok 178 - loads persisted proxy mode and address independently of database row order
+ok 179 - keeps legacy address-only updates compatible and gives explicit modes priority
+ok 180 - rejects unknown proxy modes and normalizes selecting the built-in direct profile
+ok 181 - uses automatic profiles for fresh configuration and preserves PROXY_URL for migration
+ok 182 - preserves empty legacy configurations as direct and migrates old system mode to auto
+ok 183 - uses stable IDs when profiles are renamed and reordered, and returns defensive copies
+ok 184 - rejects invalid profiles, duplicate IDs or URLs, and dangling selected IDs
+ok 185 - rolls back a failed proxy migration without overwriting the legacy address
+ok 186 - does not replace malformed saved profile data during startup
+ok 187 - does not migrate over a legacy address whose JSON cannot be read
+ok 188 - rejects unsafe or invalid application settings
+ok 189 - falls back to the default directory when a persisted path is unavailable
+ok 190 - a newer notice is not cleared by an older notice timer
+ok 191 - subtitle language parsing is disabled when subtitles are not requested
+ok 192 - subtitle filenames are safe on Windows
+ok 193 - subtitle language parsing trims, removes blanks, and de-duplicates values
+ok 194 - downgrades embedded subtitles to a separate SRT for audio-only output
+ok 195 - parses multiline SRT cues with comma and dot millisecond separators
+ok 196 - downloads subtitles through a temporary SRT file and cleans it afterwards
+ok 197 - reports browser Cookie extraction failures while fetching subtitles
+ok 198 - keeps unavailable subtitle tracks as a specific not-found error
+ok 199 - subtitle fetching resolves the current proxy anew and preserves explicit direct access
+ok 200 - subtitle transport failures report the selected proxy as unavailable
+ok 201 - maps queue state to Windows taskbar progress modes
+ok 202 - uses indeterminate taskbar mode for unknown-size downloads and merge phases
+ok 203 - uses the first desktop sync as a silent baseline and reports terminal transitions once
+ok 204 - reports a fast task that first appears after completion
+ok 205 - polls sequentially, adapts interval, suppresses focused-window notifications, and stops cleanly
+ok 206 - does not restore stale taskbar progress when an in-flight poll finishes after stop
+ok 207 - updates a verified user-data copy and leaves the bundled binary untouched
+ok 208 - does not replace the existing user copy when the official updater fails
+ok 209 - rejects an update when the upstream updater reports skipped verification
+ok 210 - classifies a video URL before treating it as search text
+ok 211 - classifies playlist URLs before video URLs
+ok 212 - supports explicit search syntax
+ok 213 - window close hides to tray and only explains it once
+ok 214 - real application exit is allowed and tray activation restores the window
+ok 215 - keeps the visible login browser free of debugging flags
+ok 216 - exports only after the ordinary login window closes
+ok 217 - finds Chrome without inspecting the daily browser profile
+ok 218 - parses only a valid loopback DevTools endpoint
+ok 219 - exports only YouTube cookies in Netscape format and requires a login cookie
+ok 220 - resolves public video anonymously and never injects configured Cookie
+ok 221 - uses anonymous mweb PO Token profile and reports the locked access mode
+ok 222 - uses Cookie only after anonymous bot verification fails
+ok 223 - allows the Cookie connectivity check to explicitly verify configured credentials
+ok 224 - parsed mixed containers preserve 4K through MP4 selection without extra auth requests
+ok 225 - parsed portrait and nonstandard dimensions keep accurate quality labels
+ok 226 - reads async proxy once per resolve and retains the same address during Cookie fallback
+ok 227 - an explicit direct snapshot bypasses proxy resolution for connection diagnostics
+ok 228 - a failed proxy read does not launch an unintended direct request
+ok 229 - an unavailable manual proxy returns a specific transport error without Cookie retry
+ok 230 - translates common yt-dlp resolve failures into stable application error codes
+ok 231 - uses the download-specific fallback while retaining recognized failures
+ok 232 - classifies only explicit yt-dlp Cookie failures as COOKIE_ERROR
+ok 233 - proxy context identifies transport refusal and timeout but preserves content and authentication failures
+ok 234 - direct transport failures keep their original message and still invalidate the selected snapshot
+ok 235 - adds sleep requests to resolve commands only when gentle mode is enabled
+ok 236 - does not add a JavaScript runtime argument when Deno is not configured
+ok 237 - builds proxy and Cookie arguments as separate process arguments
+ok 238 - injects network arguments immediately before the target URL
+ok 239 - explicit direct access omits proxy arguments while undefined remains compatible
+ok 240 - proxy snapshots isolate inherited environment and direct access blocks Windows proxy fallback
+ok 241 - direct snapshots ignore external yt-dlp proxy configuration while retaining explicit app Cookie arguments
+# tests 241
+# suites 0
+# pass 241
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4658.6595

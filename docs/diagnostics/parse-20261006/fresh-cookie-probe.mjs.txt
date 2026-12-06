@@ -1,0 +1,110 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { writeSensitiveTextFileSync } from '../../server/core/sensitive-file.ts';
+
+const installedRoot = '<APP_ROOT>';
+const resourceRoot = `${installedRoot}/resources`;
+const appData = path.join(process.env.APPDATA, 'youtube-learning-downloader-desktop');
+const cookieDirectory = path.join(appData, '.cookies');
+const metadata = JSON.parse(fs.readFileSync(path.join(cookieDirectory, 'config.json'), 'utf8'));
+const cookieName = { managed: 'youtube-auth.txt', snapshot: 'chrome-snapshot.txt', file: 'cookies.txt' }[metadata.source];
+if (!cookieName) throw new Error('No configured Cookie file source.');
+const originalCookie = path.join(cookieDirectory, cookieName);
+const hash = input => crypto.createHash('sha256').update(input).digest('hex');
+const originalHash = hash(fs.readFileSync(originalCookie));
+const privateDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-private-parse-'));
+const temporaryCookie = path.join(privateDirectory, 'cookies.txt');
+let provider;
+let extractor;
+let result = {};
+function sanitize(input) {
+  return String(input).replace(/^\[debug\] Command-line config:.*$/gm, '[debug] Command-line config: <REDACTED>')
+    .replace(/https?:\/\/\S+/g, '<URL>')
+    .replace(/C:(?:\\+|\/+)Users(?:\\+|\/+)[^\\/\r\n]+/gi, '<USER>')
+    .replace(/((?:visitor_data|visitorData|content_binding|po_token)\s*[=:]\s*)\S+/gi, '$1<REDACTED>');
+}
+async function stopOwnedProcess(child) {
+  if (!child?.pid || child.exitCode !== null) return;
+  const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+  await new Promise(resolve => { killer.once('close', resolve); killer.once('error', resolve); });
+}
+try {
+  const protection = writeSensitiveTextFileSync(temporaryCookie, fs.readFileSync(originalCookie, 'utf8'), { onWarning: message => console.log(sanitize(message)) });
+  if (!protection.protected) throw new Error('Temporary Cookie file was not secured.');
+  console.log('PRIVATE_COOKIE_COPY_PROTECTED');
+  const fixture = fileURLToPath(new URL('./isolated-provider.mjs', import.meta.url));
+  provider = spawn(`${installedRoot}/学习资料下载器.exe`, ['--tls-max-v1.2', fixture], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  console.log(`OWNED_PROVIDER_PID ${provider.pid}`);
+  provider.stderr.on('data', chunk => console.log(`PROVIDER ${sanitize(chunk).trim()}`));
+  const baseUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Diagnostic Provider startup timed out.')), 60_000);
+    let output = '';
+    provider.stdout.on('data', chunk => {
+      output += chunk;
+      const match = output.match(/READY_BASE_URL=(http:\/\/127\.0\.0\.1:\d+)/);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+    provider.once('error', error => { clearTimeout(timer); reject(error); });
+    provider.once('exit', code => { clearTimeout(timer); reject(new Error(`Diagnostic Provider exited: ${code}`)); });
+  });
+  console.log('ISOLATED_TLS12_PROVIDER_READY');
+  const args = ['--ignore-config', '--no-cache-dir', '--encoding', 'utf-8', '--verbose', '--sleep-requests', '1',
+    '--dump-json', '--skip-download', '--no-playlist', '--no-warnings',
+    '--js-runtimes', `deno:${resourceRoot}/bin/deno.exe`, '--remote-components', 'ejs:npm',
+    '--plugin-dirs', `${resourceRoot}/components/bgutil/versions/1.3.2`,
+    '--extractor-args', 'youtube:player_client=mweb',
+    '--extractor-args', `youtubepot-bgutilhttp:base_url=${baseUrl}`,
+    '--proxy', 'http://127.0.0.1:10808', '--cookies', temporaryCookie,
+    '<MEDIA_URL>'];
+  const started = Date.now();
+  extractor = spawn(`${resourceRoot}/bin/yt-dlp.exe`, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  console.log(`OWNED_EXTRACTOR_PID ${extractor.pid}`);
+  let stdout = '', stderr = '', timedOut = false;
+  const timeline = [];
+  const timer = setTimeout(() => { timedOut = true; console.log('EXTRACTOR_LIMIT_60000MS'); void stopOwnedProcess(extractor); }, 60_000);
+  extractor.stdout.on('data', chunk => { stdout += chunk; });
+  extractor.stderr.on('data', chunk => {
+    stderr += chunk;
+    for (const line of String(chunk).split(/\r?\n/)) {
+      if (line.includes('Command-line config:')) continue;
+      if (!/Downloading|Generating|ERROR:|WARNING:|Fetching|challenge|playability|Token|Sleeping|formats|Testing|Error reaching|version stable|jsc/.test(line)) continue;
+      const safe = sanitize(`${Date.now() - started}ms: ${line}`);
+      timeline.push(safe);
+      console.log(safe);
+    }
+  });
+  await new Promise((resolve, reject) => {
+    extractor.once('error', reject);
+    extractor.once('close', code => {
+      clearTimeout(timer);
+      result = { profile: 'installed-engine-cookie-isolated-electron-tls12-provider', code, timedOut,
+        elapsedMs: Date.now() - started, timeline, stderr: sanitize(stderr) };
+      try {
+        const data = JSON.parse(stdout.trim());
+        result.video = { id: data.id, title: data.title, duration: data.duration, formats: data.formats?.length,
+          maxHeight: Math.max(...(data.formats ?? []).map(format => format.height ?? 0)),
+          resolutions: [...new Set((data.formats ?? []).filter(format => format.height).map(format => `${format.width}x${format.height}`))] };
+      } catch { /* Metadata is absent when extraction fails. */ }
+      console.log(JSON.stringify({ ...result, timeline: undefined, stderr: undefined }));
+      resolve();
+    });
+  });
+} catch (error) {
+  result.error = sanitize(error.message);
+  console.log(JSON.stringify({ error: result.error }));
+} finally {
+  await stopOwnedProcess(extractor);
+  await stopOwnedProcess(provider);
+  fs.rmSync(temporaryCookie, { force: true });
+  fs.rmdirSync(privateDirectory);
+  result.privateCookieCopyRemoved = true;
+  result.originalCookieUnchanged = hash(fs.readFileSync(originalCookie)) === originalHash;
+  console.log(JSON.stringify({ privateCookieCopyRemoved: true, originalCookieUnchanged: result.originalCookieUnchanged }));
+  fs.writeFileSync(new URL('./TLS12_RESULTS.json', import.meta.url), JSON.stringify(result, null, 2));
+}

@@ -25,6 +25,7 @@ import {
   type OutputContainer,
 } from '../utils/formats';
 import { resolveResultIdentity } from '../utils/resolve-result';
+import { estimateDownloadSize } from '../utils/download-display';
 import {
   buildSubtitleFileName,
   isAudioContainer,
@@ -203,6 +204,13 @@ function SingleVideoDownload({
     ? selectedActualFormat?.outputContainer ?? container
     : container;
   const audioOnly = isAudioContainer(effectiveContainer);
+  const sizeEstimate = useMemo(() => {
+    try {
+      const selector = formatMode === 'actual' ? selectedActualFormat?.selector ?? ''
+        : buildPresetFormatSelector(quality, container, video.formats);
+      return estimateDownloadSize(video.formats, selector, effectiveContainer);
+    } catch { return estimateDownloadSize([], '', effectiveContainer); }
+  }, [formatMode, selectedActualFormat, quality, container, video.formats, effectiveContainer]);
 
   useEffect(() => {
     if (audioOnly && subtitleMode === 'embed') {
@@ -253,9 +261,7 @@ function SingleVideoDownload({
         ...(video.playlistIndex ? { playlistIndex: video.playlistIndex } : {}),
         container: outputContainer,
         formatId,
-        ...(selectedActualFormat?.format.filesize
-          ? { estimatedBytes: selectedActualFormat.format.filesize }
-          : {}),
+        estimatedBytes: estimateDownloadSize(video.formats, formatId, outputContainer).estimatedBytes,
         subtitleLangs: parseSubtitleLanguages(compatibleSubtitleMode, subtitleLangs),
         subtitleMode: compatibleSubtitleMode,
         autoSubtitle: compatibleSubtitleMode !== 'none' && autoSubtitle,
@@ -263,7 +269,7 @@ function SingleVideoDownload({
       const message = await submitDownloadTasks([task], notify);
       if (message) onDownloaded(message);
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '创建下载任务失败';
+      const msg = e instanceof Error ? e.message : '创建下载任务失败';
       notify(msg);
     } finally {
       setSubmitting(false);
@@ -274,7 +280,18 @@ function SingleVideoDownload({
     <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5 space-y-4">
       <VideoCard video={video} />
 
-      <AuthenticationNotice authentication={video.authentication} accessMode={video.accessMode} />
+      <AuthenticationNotice authentication={video.authentication} accessMode={video.accessMode} anonymousLoginRequired={video.anonymousLoginRequired} />
+      {video.qualityProbeFailure && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+          {video.qualityProbeFailure === 'proxy'
+            ? '当前仅取得 360P。获取更高画质时代理连接失败或超时，请检查代理后重新解析。'
+            : '当前仅取得 360P。获取更高画质的补试失败，可重新解析。'}
+        </p>
+      )}
+      <div className="rounded-lg bg-gray-50 dark:bg-gray-900 p-3 text-sm space-y-1" aria-live="polite">
+        <p>{sizeEstimate.fileText}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">{sizeEstimate.materialText}</p>
+      </div>
 
       <div className="space-y-4 pt-2 border-t border-gray-100 dark:border-gray-800">
         <div className="grid grid-cols-2 gap-4">
@@ -330,6 +347,9 @@ function SingleVideoDownload({
                   <option key={choice.value} value={choice.value}>{choice.label}</option>
                 ))}
               </select>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                按实际像素选择，最高画质不受 MP4/WebM 限制。跨格式转换可能耗时并重新编码；保留原生画面请选择对应的实际格式。
+              </p>
             </Field>
           )
         ) : (
@@ -616,6 +636,7 @@ function MultiVideoDownload({
       for (const index of selectedIndices) {
         const video = videos[index]!;
         const details = await api.getFormats(`https://www.youtube.com/watch?v=${video.id}`);
+        const formatId = buildPresetFormatSelector(quality, container, details.formats);
         tasks.push({
           videoId: video.id,
           title: video.title,
@@ -624,7 +645,8 @@ function MultiVideoDownload({
           ...(video.playlistTitle ? { playlistTitle: video.playlistTitle } : {}),
           ...(video.playlistIndex ? { playlistIndex: video.playlistIndex } : {}),
           container,
-          formatId: buildPresetFormatSelector(quality, container, details.formats),
+          formatId,
+          estimatedBytes: estimateDownloadSize(details.formats, formatId, container).estimatedBytes,
           subtitleLangs: parseSubtitleLanguages(compatibleSubtitleMode, subtitleLangs),
           subtitleMode: compatibleSubtitleMode,
           autoSubtitle: compatibleSubtitleMode !== 'none' && autoSubtitle,
@@ -634,7 +656,7 @@ function MultiVideoDownload({
       const message = await submitDownloadTasks(tasks, notify);
       if (message) onDownloaded(message);
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : '批量下载失败';
+      const msg = e instanceof Error ? e.message : '批量下载失败';
       notify(msg);
     } finally {
       setSubmitting(false);
@@ -688,6 +710,7 @@ function MultiVideoDownload({
         ))}
       </div>
 
+      <p className="text-xs text-gray-500 dark:text-gray-400">批量预计大小：列表尚未取得每条视频的完整格式，暂时未知。提交时逐条解析，估算结果会显示在下载队列；不把未知大小算作 0。</p>
       {/* 批量配置 */}
       <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4 space-y-3">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -779,9 +802,11 @@ function MultiVideoDownload({
 }
 
 function AuthenticationNotice({
+  anonymousLoginRequired,
   authentication,
   accessMode,
 }: {
+  anonymousLoginRequired?: boolean;
   authentication: ResolveResult['videos'][number]['authentication'];
   accessMode: ResolveResult['videos'][number]['accessMode'];
 }) {
@@ -797,7 +822,7 @@ function AuthenticationNotice({
   if (authentication === 'cookie') {
     return (
       <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 rounded-lg px-3 py-2">
-        匿名解析受限，已按需使用 Cookie{accessMode === 'pot' ? ' + PO Token' : ''}；下载仍锁定当前实际格式 ID。
+        {anonymousLoginRequired ? 'YouTube 要求匿名访问者进行登录验证，' : ''}已使用登录状态 Cookie{accessMode === 'pot' ? ' + PO Token' : ''}；下载仍锁定当前实际格式 ID。
       </p>
     );
   }

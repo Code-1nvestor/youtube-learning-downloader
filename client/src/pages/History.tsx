@@ -16,6 +16,7 @@ import { api, ApiError, type DownloadTask, type HistoryPage } from '../api';
 import { useStore } from '../store';
 import { getErrorGuidance } from '../utils/error-actions';
 import { DownloadFileActions } from '../components/DownloadFileActions';
+import { CopyVideoLink } from '../components/CopyVideoLink';
 
 const PAGE_SIZE = 20;
 
@@ -206,6 +207,7 @@ function HistoryItem({
           {task.playlistTitle && <span className="truncate">{task.playlistTitle}</span>}
           {sizeStr && <span className="tabular-nums">{sizeStr}</span>}
         </div>
+        <div className="mt-1"><CopyVideoLink videoId={task.videoId} /></div>
         {/* 错误信息 */}
         {task.status === 'failed' && task.error && (
           <div className="mt-1">

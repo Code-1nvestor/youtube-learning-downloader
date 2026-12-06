@@ -1,0 +1,67 @@
+[
+  {
+    "elapsedMs": 2773,
+    "type": "phase-start",
+    "phase": "generateTokenMinter"
+  },
+  {
+    "elapsedMs": 2774,
+    "type": "phase-start",
+    "phase": "getDescrambledChallenge"
+  },
+  {
+    "elapsedMs": 2776,
+    "type": "phase-start",
+    "phase": "getChallengeFromHomepage"
+  },
+  {
+    "elapsedMs": 2777,
+    "type": "request-start",
+    "stage": "GET www.youtube.com/"
+  },
+  {
+    "elapsedMs": 14570,
+    "type": "request-error",
+    "stage": "GET www.youtube.com/",
+    "error": "Error reaching GET <URL> All 3 retries failed.",
+    "cause": "111744:error:1e000065:Cipher functions:OPENSSL_internal:BAD_DECRYPT:..\\..\\third_party\\boringssl\\src\\crypto\\fipsmodule\\cipher\\e_aes.cc.inc:861:\n",
+    "durationMs": 11793
+  },
+  {
+    "elapsedMs": 14572,
+    "type": "phase-end",
+    "phase": "getChallengeFromHomepage",
+    "returned": false
+  },
+  {
+    "elapsedMs": 14573,
+    "type": "request-start",
+    "stage": "POST www.youtube.com/youtubei/v1/att/get"
+  },
+  {
+    "elapsedMs": 25559,
+    "type": "request-error",
+    "stage": "POST www.youtube.com/youtubei/v1/att/get",
+    "error": "Error reaching POST <URL> All 3 retries failed.",
+    "cause": "111744:error:1e000065:Cipher functions:OPENSSL_internal:BAD_DECRYPT:..\\..\\third_party\\boringssl\\src\\crypto\\fipsmodule\\cipher\\e_aes.cc.inc:861:\n",
+    "durationMs": 10986
+  },
+  {
+    "elapsedMs": 25560,
+    "type": "phase-error",
+    "phase": "getDescrambledChallenge",
+    "error": "Could not get BotGuard challenge"
+  },
+  {
+    "elapsedMs": 25561,
+    "type": "phase-error",
+    "phase": "generateTokenMinter",
+    "error": "Could not get BotGuard challenge"
+  },
+  {
+    "elapsedMs": 25563,
+    "type": "failure",
+    "error": "Could not get BotGuard challenge",
+    "cause": "Error reaching POST <URL> All 3 retries failed."
+  }
+]

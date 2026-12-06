@@ -1,0 +1,54 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { normalizeProxySettings } from '../../server/core/proxy-settings.ts';
+import { probeProxyProfile } from '../../server/core/proxy-probe.ts';
+import { ProxyService } from '../../server/services/proxy.service.ts';
+import { YtDlpService } from '../../server/core/yt-dlp.service.ts';
+import { PoTokenProviderService } from '../../server/services/po-token-provider.service.ts';
+import { runProcess } from '../../server/core/process.ts';
+import { AppError } from '../../server/types/errors.ts';
+
+const root = process.cwd();
+const output = path.join(root, '.diagnostics', 'proxy-auto-20261017');
+const runtime = path.join(output, 'runtime');
+await fs.mkdir(runtime, { recursive: true });
+const config = normalizeProxySettings({ proxyMode: 'auto', proxyUrl: '' });
+const logs: string[] = [];
+const proxy = new ProxyService({ getSettings: () => config, log: message => { logs.push(message); console.log(message); } });
+const checks = [];
+for (const profile of config.proxyProfiles) checks.push(await probeProxyProfile(profile));
+const status = await proxy.getStatus(true);
+console.log(JSON.stringify({ stage: 'live-probe', checks, status }));
+const report: Record<string, unknown> = { testedAt: new Date().toISOString(), checks, status, logs, cookieUsed: false, mediaDownloaded: false };
+const provider = new PoTokenProviderService({ runtimeBinary: process.execPath, appDataPath: runtime,
+  resourcePath: root, preferredPort: 0, startupTimeoutMs: 30_000 });
+try {
+  if (status.available) {
+    const providerStatus = await provider.start();
+    report.providerAvailable = providerStatus.available;
+    const started = Date.now();
+    const engine = new YtDlpService({
+      binary: path.join(root, 'resources', 'bin', 'yt-dlp.exe'),
+      denoBinary: path.join(root, 'resources', 'bin', 'deno.exe'),
+      timeoutMs: 45_000,
+      getProxyUrl: async () => (await proxy.resolve()).url,
+      onProxyFailure: (url, error) => proxy.reportFailure(url, error),
+      getYoutubeRuntimeConfig: () => ({ denoBinary: path.join(root, 'resources', 'bin', 'deno.exe'),
+        remoteEjs: true, ...(provider.getRuntimeConfig() ? { poTokenProvider: provider.getRuntimeConfig() } : {}) }),
+      // The live diagnostic never reads an external yt-dlp configuration or login material.
+      runProcess: (binary, args, options) => runProcess(binary, ['--ignore-config', ...args], options),
+    });
+    try {
+      const result = await engine.resolve('<MEDIA_URL>', 'anonymous');
+      report.parse = { success: true, title: result.title, id: result.videos[0]?.id,
+        formats: result.videos[0]?.formats.length, elapsedMs: Date.now() - started };
+    } catch (error) {
+      report.parse = { success: false, code: error instanceof AppError ? error.code : 'UNKNOWN',
+        message: error instanceof AppError ? error.message : 'Live parse failed', elapsedMs: Date.now() - started };
+    }
+  }
+} finally {
+  provider.stop();
+  await fs.writeFile(path.join(output, 'LIVE_RESULTS.json'), JSON.stringify(report, null, 2));
+}
+console.log(JSON.stringify({ stage: 'live-result', parse: report.parse, output: path.join(output, 'LIVE_RESULTS.json') }));

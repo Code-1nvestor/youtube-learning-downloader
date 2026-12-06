@@ -28,7 +28,7 @@ interface ProviderComponent {
 type ProviderSpawner = (
   command: string,
   args: string[],
-  options: { cwd: string; windowsHide: boolean; stdio: ['ignore', 'pipe', 'pipe'] },
+  options: { cwd: string; windowsHide: boolean; stdio: ['ignore', 'pipe', 'pipe']; env: NodeJS.ProcessEnv },
 ) => ChildProcess;
 
 export interface PoTokenProviderServiceOptions {
@@ -104,7 +104,10 @@ export class PoTokenProviderService {
     // Commander auto-detects packaged Electron and otherwise treats the script path
     // as a user argument. Mark the embedded runtime as a default Electron app before
     // loading the provider so it applies normal Node argv slicing.
+    // Electron's proxy path can hit BAD_DECRYPT with newer default TLS; cap only
+    // the embedded Provider runtime while retaining normal certificate checks.
     const args = [
+      ...(typeof process.versions.electron === 'string' ? ['--tls-max-v1.2'] : []),
       '--import',
       'data:text/javascript,process.defaultApp=true',
       entryPath,
@@ -117,10 +120,26 @@ export class PoTokenProviderService {
         cwd: component.serverPath,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
+        // yt-dlp passes this request's proxy to the Provider. Inherited proxy
+        // variables must not turn an explicit direct request back into a proxy.
+        env: Object.fromEntries(Object.entries(process.env).filter(
+          ([key]) => !/^(?:HTTP_PROXY|HTTPS_PROXY|ALL_PROXY)$/i.test(key),
+        )),
       });
       this.child = child;
       child.stdout?.on('data', (chunk: Buffer | string) => this.captureLog(chunk));
       child.stderr?.on('data', (chunk: Buffer | string) => this.captureLog(chunk));
+      child.once('error', (error) => {
+        if (this.child !== child) return;
+        this.child = undefined;
+        this.runtime = undefined;
+        this.status = {
+          available: false,
+          source: component.source,
+          version: component.version,
+          message: `PO Token Provider 启动失败：${error.message}`,
+        };
+      });
       child.once('exit', () => {
         if (this.child !== child) return;
         this.child = undefined;
@@ -133,21 +152,25 @@ export class PoTokenProviderService {
         };
       });
 
-      const deadline = Date.now() + (this.options.startupTimeoutMs ?? 15_000);
+      // Windows cold imports can exceed 15 seconds. Desktop health waiting must
+      // also leave room for this budget and the remaining backend tool checks.
+      const deadline = Date.now() + (this.options.startupTimeoutMs ?? 60_000);
       let response: { ok: boolean; version?: string } = { ok: false };
-      while (Date.now() < deadline && child.exitCode === null) {
+      while (Date.now() < deadline && child.exitCode === null && this.child === child) {
         response = await ping(baseUrl).catch(() => ({ ok: false }));
+        if (this.child !== child) return this.getStatus();
         if (response.ok) break;
         await delay(150);
       }
+      if (this.child !== child) return this.getStatus();
       if (!response.ok) {
-        child.kill();
         this.child = undefined;
+        child.kill();
         this.status = {
           available: false,
           source: component.source,
           version: component.version,
-          message: `PO Token Provider 启动失败${this.logTail ? `：${this.logTail}` : ''}`,
+          message: `PO Token Provider 启动超时，当前备用解析可能缺少高分辨率格式；请重启软件重试${this.logTail ? `：${this.logTail}` : ''}`,
         };
         return this.getStatus();
       }

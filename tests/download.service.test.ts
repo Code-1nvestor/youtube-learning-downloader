@@ -48,7 +48,7 @@ test('builds download arguments with ffmpeg, subtitles, cookies, and a safe vide
     subtitleLangs: ['zh-Hans', 'en'],
     subtitleMode: 'separate',
     autoSubtitle: true,
-  }));
+  }), 'auto', 'http://127.0.0.1:7890');
 
   assert.deepEqual(args.slice(0, 8), [
     '-f',
@@ -277,4 +277,95 @@ test('isolates and removes only one cancelled task artifacts', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('refreshes async proxy before each download attempt and can switch to explicit direct access', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-proxy-download-'));
+  const calls: string[][] = [];
+  let proxyUrl = 'http://127.0.0.1:10808';
+  let proxyReads = 0;
+  let observedEnv: NodeJS.ProcessEnv | undefined;
+  const service = new DownloadService({
+    binary: 'yt-dlp',
+    tempRootPath: path.join(root, 'cache'),
+    getAvailableDiskBytes: () => null,
+    getProxyUrl: async () => { proxyReads++; return proxyUrl; },
+    getCookieArg: () => ({ flag: '--cookies', value: 'test-cookie.txt' }),
+    runProcessStreaming: async (_command, args, options) => {
+      calls.push(args);
+      observedEnv = options?.env;
+      if (calls.length === 1) {
+        proxyUrl = 'http://127.0.0.1:7890';
+        return { stdout: '', stderr: 'Sign in to confirm you are not a bot', exitCode: 1, durationMs: 1 };
+      }
+      return { stdout: '', stderr: '', exitCode: 0, durationMs: 1 };
+    },
+  });
+  const task = createTask({ authentication: 'anonymous', outputPath: path.join(root, 'downloads', 'test.mp4') });
+  try {
+    await service.download(task, new AbortController().signal, { onProgress: () => {} });
+    assert.equal(proxyReads, 2);
+    assert.equal(calls[0]?.[calls[0].indexOf('--proxy') + 1], 'http://127.0.0.1:10808');
+    assert.equal(calls[1]?.[calls[1].indexOf('--proxy') + 1], 'http://127.0.0.1:7890');
+    proxyUrl = '';
+    await service.download(task, new AbortController().signal, { onProgress: () => {} });
+    assert.equal(proxyReads, 3);
+    assert.equal(calls[2]?.includes('--proxy'), false);
+    assert.equal(calls[2]?.includes('--ignore-config'), true);
+    assert.equal(observedEnv?.no_proxy, '*');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('aborting while the proxy is being read prevents starting the download process', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-proxy-abort-'));
+  let releaseProxy!: (proxyUrl: string) => void;
+  let proxyReadStarted!: () => void;
+  const started = new Promise<void>((resolve) => { proxyReadStarted = resolve; });
+  let launches = 0;
+  const service = new DownloadService({
+    binary: 'fake-yt-dlp', tempRootPath: path.join(root, 'cache'),
+    getAvailableDiskBytes: () => null,
+    getProxyUrl: () => {
+      proxyReadStarted();
+      return new Promise<string>((resolve) => { releaseProxy = resolve; });
+    },
+    runProcessStreaming: async () => {
+      launches++;
+      return { stdout: '', stderr: '', exitCode: 0, durationMs: 1 };
+    },
+  });
+  const controller = new AbortController();
+  try {
+    const execution = service.download(
+      createTask({ authentication: 'anonymous', outputPath: path.join(root, 'downloads', 'test.mp4') }),
+      controller.signal, { onProgress: () => {} },
+    );
+    await started;
+    controller.abort();
+    releaseProxy('http://127.0.0.1:10808');
+    await assert.rejects(execution, (error: unknown) => error instanceof Error && error.name === 'AbortError');
+    assert.equal(launches, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('download reports a proxy connection failure without misclassifying it as authentication', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yld-proxy-failure-'));
+  let failures = 0;
+  const service = new DownloadService({
+    binary: 'fake-yt-dlp', tempRootPath: path.join(root, 'cache'), getAvailableDiskBytes: () => null,
+    getProxyUrl: () => 'http://127.0.0.1:10808',
+    onProxyFailure: () => { failures++; },
+    runProcessStreaming: async () => ({ stdout: '', stderr: 'ERROR: Connection refused', exitCode: 1, durationMs: 1 }),
+  });
+  try {
+    await assert.rejects(service.download(
+      createTask({ outputPath: path.join(root, 'downloads', 'test.mp4') }),
+      new AbortController().signal, { onProgress: () => {} },
+    ), (error: unknown) => error instanceof AppError && error.code === 'NETWORK_ERROR' && /代理不可用/.test(error.message));
+    assert.equal(failures, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const started = Date.now();
+const events = [];
+const resultFile = new URL('./PROVIDER_RESULTS.json', import.meta.url);
+function report(type, detail) {
+  const event = { elapsedMs: Date.now() - started, type, ...detail };
+  events.push(event);
+  console.log(JSON.stringify(event));
+  fs.writeFileSync(resultFile, JSON.stringify(events, null, 2));
+}
+const timer = setTimeout(() => {
+  report('diagnostic-timeout', { budgetMs: 45000 });
+  process.exit(2);
+}, 45000);
+
+function safeError(error) {
+  return String(error?.message ?? error).replace(/https?:\/\/\S+/g, '<URL>');
+}
+try {
+  const moduleUrl = pathToFileURL('<APP_ROOT>/resources/components/bgutil/versions/1.3.2/server/build/session_manager.js');
+  const { SessionManager } = await import(moduleUrl.href);
+  const manager = new SessionManager(false);
+  const originalFetchFactory = manager.getFetch.bind(manager);
+  manager.getFetch = (...args) => {
+    const fetch = originalFetchFactory(...args);
+    return async (url, options) => {
+      const parsed = new URL(url);
+      const stage = `${options?.method ?? 'GET'} ${parsed.hostname}${parsed.pathname}`;
+      const requestStarted = Date.now();
+      report('request-start', { stage });
+      try {
+        const response = await fetch(url, options);
+        report('request-end', { stage, status: response.status, durationMs: Date.now() - requestStarted });
+        return response;
+      } catch (error) {
+        report('request-error', { stage, error: safeError(error), cause: safeError(error?.cause), durationMs: Date.now() - requestStarted });
+        throw error;
+      }
+    };
+  };
+  for (const method of ['getChallengeFromHomepage', 'getDescrambledChallenge', 'generateTokenMinter', 'tryMintPOT']) {
+    const original = manager[method].bind(manager);
+    manager[method] = async (...args) => {
+      report('phase-start', { phase: method });
+      try {
+        const value = await original(...args);
+        report('phase-end', { phase: method, returned: Boolean(value) });
+        return value;
+      } catch (error) {
+        report('phase-error', { phase: method, error: safeError(error) });
+        throw error;
+      }
+    };
+  }
+  const result = await manager.generatePoToken('<MEDIA>', 'http://127.0.0.1:10808', true);
+  report('token-generation-result', { hasToken: Boolean(result?.poToken) });
+} catch (error) {
+  report('failure', { error: safeError(error), cause: safeError(error?.cause) });
+} finally {
+  clearTimeout(timer);
+}
+process.exit(0);

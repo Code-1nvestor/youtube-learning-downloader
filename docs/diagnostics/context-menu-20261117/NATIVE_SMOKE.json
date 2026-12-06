@@ -1,0 +1,6 @@
+{
+  "electron": "43.2.0",
+  "nativeSelectAllDeleteUndo": "passed",
+  "clipboardAccessed": false,
+  "productionDataAccessed": false
+}

@@ -14,6 +14,7 @@
 import { loadConfig } from './config.ts';
 import { createApp } from './app.ts';
 import { YtDlpService } from './core/yt-dlp.service.ts';
+import type { ProxyFailureReporter } from './core/yt-dlp-network.ts';
 import { CookieService } from './services/cookie.service.ts';
 import { detectBrowserRunning, exportBrowserCookieSnapshot } from './services/browser-cookie-snapshot.ts';
 import { DownloadService } from './services/download.service.ts';
@@ -22,6 +23,7 @@ import { QueueService } from './services/queue.service.ts';
 import { SubtitleService } from './services/subtitle.service.ts';
 import { HistoryService } from './services/history.service.ts';
 import { SettingsService } from './services/settings.service.ts';
+import { ProxyService } from './services/proxy.service.ts';
 import { ToolUpdateService } from './services/tool-update.service.ts';
 import { ConnectivityService } from './services/connectivity.service.ts';
 import { BackupService } from './services/backup.service.ts';
@@ -100,6 +102,7 @@ async function main(): Promise<void> {
       downloadPath: config.downloadPath,
       namingTemplate: config.namingTemplate,
       proxyUrl: config.proxyUrl,
+      proxyMode: config.proxyMode,
       gentleMode: true,
       gentleRateLimitMbps: 2,
       gentleCooldownSeconds: 30,
@@ -107,12 +110,18 @@ async function main(): Promise<void> {
     },
     dbContext,
   );
+  const proxyService = new ProxyService({ getSettings: () => settingsService.getSettings() });
+  const getProxyUrl = async () => (await proxyService.resolve()).url;
+  const onProxyFailure: ProxyFailureReporter = (url, error) => proxyService.reportFailure(url, error);
+  // Startup checks share the same cache as later requests and never block the UI from opening.
+  void proxyService.getStatus(true).catch(() => console.warn('[proxy] 启动探测未完成，请在网络设置中重新探测'));
   const cookieService = new CookieService(config.appDataPath, {
     detectBrowserRunning,
-    exportBrowserCookies: (browser, outputPath) => exportBrowserCookieSnapshot({
+    exportBrowserCookies: async (browser, outputPath) => exportBrowserCookieSnapshot({
       binary: config.ytDlpBinary,
       denoBinary: config.denoBinary,
-      proxyUrl: settingsService.getSettings().proxyUrl || undefined,
+      proxyUrl: await getProxyUrl(),
+      onProxyFailure,
       browser,
       outputPath,
     }),
@@ -137,7 +146,8 @@ async function main(): Promise<void> {
     }),
     timeoutMs: config.resolveTimeoutMs,
     getCookieArg: () => cookieService.getArg(),
-    getProxyUrl: () => settingsService.getSettings().proxyUrl || undefined,
+    getProxyUrl,
+    onProxyFailure,
     getGentleSettings: () => settingsService.getSettings(),
   });
 
@@ -184,7 +194,8 @@ async function main(): Promise<void> {
     ffmpegBinary: config.ffmpegBinary,
     tempRootPath: path.join(config.appDataPath, 'download-cache'),
     getCookieArg: () => cookieService.getArg(),
-    getProxyUrl: () => settingsService.getSettings().proxyUrl || undefined,
+    getProxyUrl,
+    onProxyFailure,
     getGentleSettings: () => settingsService.getSettings(),
   });
   const namingService = new NamingService();
@@ -210,7 +221,7 @@ async function main(): Promise<void> {
   console.log(`[startup] 自动重试: ${appSettings.maxRetries} 次`);
   console.log(`[startup] 命名模板: ${appSettings.namingTemplate}`);
   console.log(`[startup] Cookie 状态: ${cookieService.getStatus().source}`);
-  console.log(`[startup] 网络代理: ${appSettings.proxyUrl ? '已配置' : '直连'}`);
+  console.log(`[startup] 代理模式: ${appSettings.proxyMode}`);
 
   // 字幕服务（复用 ytDlpService 的解析能力 + cookie 配置）
   const subtitleService = new SubtitleService(ytDlpService, {
@@ -226,7 +237,8 @@ async function main(): Promise<void> {
     ffmpegBinary: config.ffmpegBinary,
     outputRoot: appSettings.downloadPath,
     getCookieArg: () => cookieService.getArg(),
-    getProxyUrl: () => settingsService.getSettings().proxyUrl || undefined,
+    getProxyUrl,
+    onProxyFailure,
   });
 
   // 历史服务（Phase 5）
@@ -242,6 +254,7 @@ async function main(): Promise<void> {
     ytDlpService,
     settingsService,
     cookieService,
+    () => proxyService.getStatus(true),
   );
   const backupService = new BackupService({
     db: dbForQueue,
@@ -260,7 +273,7 @@ async function main(): Promise<void> {
     settingsService,
     toolUpdateService,
     connectivityService,
-    {
+    () => ({
       ytDlp: ytDlpStatus,
       deno: denoStatus,
       ejs: {
@@ -270,15 +283,12 @@ async function main(): Promise<void> {
           ? { message: 'EJS 需要 yt-dlp 与 Deno 同时可用' }
           : {}),
       },
-      poTokenProvider: {
-        available: poTokenStatus.available,
-        ...(poTokenStatus.version ? { version: poTokenStatus.version } : {}),
-        ...(poTokenStatus.message ? { message: poTokenStatus.message } : {}),
-      },
+      poTokenProvider: poTokenProvider.getStatus(),
       ffmpeg: ffmpegStatus,
-    },
+    }),
     backupService,
     process.env.DESKTOP_API_TOKEN ?? '',
+    proxyService,
   );
 
   // 个人桌面应用只提供本机服务，避免局域网设备直接调用下载和 Cookie 接口。

@@ -1,0 +1,240 @@
+{
+  "version": "0.25.2",
+  "packagedVersion": "0.25.2",
+  "packagedVersionStatus": "match",
+  "tokenParameterStatus": "present",
+  "newArtifacts": [
+    {
+      "filename": "学习资料下载器 0.25.2.exe",
+      "byteCount": 238660653,
+      "hashStatus": "computed",
+      "sha256": "B68696DD8B7C9E23F924EA8FDE3DC6F161FCEE8FE033AA00EE718253A0B48160"
+    },
+    {
+      "filename": "学习资料下载器 Setup 0.25.2.exe",
+      "byteCount": 238878950,
+      "hashStatus": "computed",
+      "sha256": "2DFE96506068DEC7A3933B0AEDC44A3681C70F238B4B082B32F06784A94F77A6"
+    },
+    {
+      "filename": "学习资料下载器 Setup 0.25.2.exe.blockmap",
+      "byteCount": 250024,
+      "hashStatus": "computed",
+      "sha256": "F8A554CD2F7AF6C9210E50DA44997EAEB0402086B4C78707F498659788EC624E"
+    }
+  ],
+  "oldManifests": [
+    {
+      "filename": "SHA256SUMS-0.21.0.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.21.0-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.21.0.exe",
+          "expectedSha256": "07233C55233F783573422AFAA7F6D0E7A03551394551A93B408469CCF90E30C3",
+          "actualSha256": "07233C55233F783573422AFAA7F6D0E7A03551394551A93B408469CCF90E30C3",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.22.0.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.22.0-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.22.0.exe",
+          "expectedSha256": "B7884F2BEA89A9DE727076A6E290F8D1722E393168A7FE7345E9A0336CE71C73",
+          "actualSha256": "B7884F2BEA89A9DE727076A6E290F8D1722E393168A7FE7345E9A0336CE71C73",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.22.0-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.22.0.exe",
+          "expectedSha256": "BED653AEC0BAEABACAF25B586AAE676FAC0456C538C4DFD16087DF912C9927DA",
+          "actualSha256": "BED653AEC0BAEABACAF25B586AAE676FAC0456C538C4DFD16087DF912C9927DA",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.23.0.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.23.0-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.23.0.exe",
+          "expectedSha256": "82CA750F454F9A4AD265FA1A69D256B4B2EDD392980DAC6D4A3FAAAACE0077AA",
+          "actualSha256": "82CA750F454F9A4AD265FA1A69D256B4B2EDD392980DAC6D4A3FAAAACE0077AA",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.23.0-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.23.0.exe",
+          "expectedSha256": "B312C05A5AC0BD528F175DF41D4B02E1FB4A611267C762F31EE549092DB76285",
+          "actualSha256": "B312C05A5AC0BD528F175DF41D4B02E1FB4A611267C762F31EE549092DB76285",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.23.1.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.23.1-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.23.1.exe",
+          "expectedSha256": "1AFC1D6CDF15F7D4B4D50B4E976380E5B50CBBD4126202D707DD2C9C3D8DFC04",
+          "actualSha256": "1AFC1D6CDF15F7D4B4D50B4E976380E5B50CBBD4126202D707DD2C9C3D8DFC04",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.23.1-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.23.1.exe",
+          "expectedSha256": "F4784776E37BA391FA6C14692418BF108D20E39A4379A49D248BB7140415AA97",
+          "actualSha256": "F4784776E37BA391FA6C14692418BF108D20E39A4379A49D248BB7140415AA97",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.23.2.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.23.2-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.23.2.exe",
+          "expectedSha256": "7891DBB7824F8298F99C0A058FA1917692B161F2929F228AFDE33900FA3DCD40",
+          "actualSha256": "7891DBB7824F8298F99C0A058FA1917692B161F2929F228AFDE33900FA3DCD40",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.23.2-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.23.2.exe",
+          "expectedSha256": "E4F1646598F14C0C03F044BE8FCE6CFD6511CD9609EB0EDD53DAC3F73D7493E9",
+          "actualSha256": "E4F1646598F14C0C03F044BE8FCE6CFD6511CD9609EB0EDD53DAC3F73D7493E9",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.24.0.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.24.0-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.24.0.exe",
+          "expectedSha256": "6AA1A7890CFB49C523E91FAE9A260DC69D1B1D690016DE96D2AFD5B0E3381A15",
+          "actualSha256": "6AA1A7890CFB49C523E91FAE9A260DC69D1B1D690016DE96D2AFD5B0E3381A15",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.24.0-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.24.0.exe",
+          "expectedSha256": "FFED47CE9C30ED609FB52358858B46CF9ED344A5867AB40FE3CC4EA4C549A94E",
+          "actualSha256": "FFED47CE9C30ED609FB52358858B46CF9ED344A5867AB40FE3CC4EA4C549A94E",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.24.1.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.24.1-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.24.1.exe",
+          "expectedSha256": "3600337D38FF781CFAE01BC8AD8435D87F5C14BDC0056DA64DED40AA20285B94",
+          "actualSha256": "3600337D38FF781CFAE01BC8AD8435D87F5C14BDC0056DA64DED40AA20285B94",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.24.1-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.24.1.exe",
+          "expectedSha256": "26BCC488A5CD266AC7A4557B0FB3221FCB3105CD43FD9D556D44697653AE04D3",
+          "actualSha256": "26BCC488A5CD266AC7A4557B0FB3221FCB3105CD43FD9D556D44697653AE04D3",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.24.2.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.24.2-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.24.2.exe",
+          "expectedSha256": "44B68F6FCB41EDF6464D10F01CA2E35EF027B2B1FD86878E9E2A77B0FB877438",
+          "actualSha256": "44B68F6FCB41EDF6464D10F01CA2E35EF027B2B1FD86878E9E2A77B0FB877438",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.24.2-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.24.2.exe",
+          "expectedSha256": "926663D882B550F0328CF7A23CDF7750E92A4FF2F4703F3886547383512A3B21",
+          "actualSha256": "926663D882B550F0328CF7A23CDF7750E92A4FF2F4703F3886547383512A3B21",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.25.0.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "youtube-learning-downloader-0.25.0-portable.exe",
+          "resolvedFilename": "学习资料下载器 0.25.0.exe",
+          "expectedSha256": "CFC739B6699F3ADF56D7A8755FCD41C288A4605B23CE1501F2F3BD77F0C8A55E",
+          "actualSha256": "CFC739B6699F3ADF56D7A8755FCD41C288A4605B23CE1501F2F3BD77F0C8A55E",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "youtube-learning-downloader-0.25.0-setup.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.25.0.exe",
+          "expectedSha256": "1245965B293E097826EDC1DAB34E656C5862FE23F3E5AE0D1192A5274B0DDD01",
+          "actualSha256": "1245965B293E097826EDC1DAB34E656C5862FE23F3E5AE0D1192A5274B0DDD01",
+          "hashStatus": "match"
+        }
+      ]
+    },
+    {
+      "filename": "SHA256SUMS-0.25.1.txt",
+      "hashStatus": "read",
+      "entries": [
+        {
+          "filename": "学习资料下载器 0.25.1.exe",
+          "resolvedFilename": "学习资料下载器 0.25.1.exe",
+          "expectedSha256": "B2587FC0F09693057A969DC1FE0502EE9BDF11C4E577A16506E4866B05BF6ADC",
+          "actualSha256": "B2587FC0F09693057A969DC1FE0502EE9BDF11C4E577A16506E4866B05BF6ADC",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "学习资料下载器 Setup 0.25.1.exe",
+          "resolvedFilename": "学习资料下载器 Setup 0.25.1.exe",
+          "expectedSha256": "D9CB878F5F5917F699A8C909B53743B4133A9CCCDF5BBD865EF991DE11F62224",
+          "actualSha256": "D9CB878F5F5917F699A8C909B53743B4133A9CCCDF5BBD865EF991DE11F62224",
+          "hashStatus": "match"
+        },
+        {
+          "filename": "学习资料下载器 Setup 0.25.1.exe.blockmap",
+          "resolvedFilename": "学习资料下载器 Setup 0.25.1.exe.blockmap",
+          "expectedSha256": "8411D280AA43866AA0066B30C16620B9D1D0DD1E9F6DF7AEC881CDA97683B73F",
+          "actualSha256": "8411D280AA43866AA0066B30C16620B9D1D0DD1E9F6DF7AEC881CDA97683B73F",
+          "hashStatus": "match"
+        }
+      ]
+    }
+  ],
+  "oldManifestCount": 10,
+  "oldEntryCount": 20,
+  "oldExactFilenameCount": 3,
+  "oldRenamedHashMatchCount": 17,
+  "oldHashMatchCount": 20,
+  "oldMissingCount": 0,
+  "oldMismatchCount": 0,
+  "oldInvalidEntryCount": 0,
+  "oldExactFilenameStatus": "filename_difference",
+  "oldContentHashStatus": "match",
+  "newChecksumFile": "SHA256SUMS-0.25.2.txt",
+  "newChecksumStatus": "written"
+}

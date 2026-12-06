@@ -1,0 +1,31 @@
+[
+  {
+    "label": "installed-saved-cookie",
+    "authenticated": true,
+    "code": 1,
+    "timedOut": true,
+    "elapsedMs": 60373,
+    "timeline": {
+      "lines": 24,
+      "observedMarkers": [
+        "timeout",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "http403",
+        "requestStart"
+      ]
+    },
+    "stderr": {
+      "lines": 45,
+      "observedMarkers": [
+        "timeout",
+        "challengeSolver",
+        "provider",
+        "youtubeExtract",
+        "http403",
+        "requestStart"
+      ]
+    }
+  }
+]
